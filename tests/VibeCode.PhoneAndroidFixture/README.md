@@ -1,38 +1,23 @@
-# Android to .NET bridge fixture
+# Android to desktop relay fixture
 
-This console host runs the production `PhoneBridgeService`, TLS certificate pinning, device-proof verifier,
-WPF dispatcher, transcript mirror, and chat command dispatch. It uses a new `VIBECODE_DATA_DIR` below the
-supplied output directory and one synthetic chat with an `ICodingSession` adapter that never starts a provider.
-All listeners, including test controls, bind only to `127.0.0.1` (18766/18767). Do not expose these fixture ports.
+This host runs the desktop phone bridge with one synthetic chat and a recording provider. Its bridge and test controls use Windows loopback ports 18766 and 18767. It writes disposable pairing data and a personalized APK in the output directory.
 
-Build the Android debug, instrumentation, and release APKs first. Copy the new release into
-`SRC/VibeCode.Desktop/Assets/vibecode-mobile.apk` before compiling this host to test desktop APK generation.
+## Run the interoperability test
+
+From the public checkout, build the Android template and start the fixture in PowerShell. Supply a disposable SSH server you control and a test account allowed to use TCP forwarding. The fixture accepts this server's host key automatically. Production setup requires confirmation.
 
 ```powershell
-dotnet build SRC/tests/VibeCode.PhoneAndroidFixture --artifacts-path artifacts/final-phone-desktop-build -t:Rebuild
-& artifacts/final-phone-desktop-build/bin/VibeCode.PhoneAndroidFixture/debug/VibeCode.PhoneAndroidFixture.exe artifacts/android-verification/dotnet-fixture
+./scripts/Build-Mobile.ps1
+$env:VIBECODE_RELAY_FIXTURE = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$env:VIBECODE_TEST_RELAY = Read-Host 'Disposable test login (user:password@host:port)'
+dotnet run --project tests/VibeCode.PhoneAndroidFixture -c Release -- $env:VIBECODE_RELAY_FIXTURE
 ```
 
-Use a disposable API 26+ Android emulator. Install the debug and androidTest APKs, then run:
+In a second shell, set `VIBECODE_RELAY_FIXTURE` to that same folder. Run the following from the repository root, using the Gradle distribution downloaded by the build script.
 
 ```powershell
-$pin = (Get-Content artifacts/android-verification/dotnet-fixture/fixture.json | ConvertFrom-Json).fingerprint
-adb -s emulator-5580 shell am instrument -w -e dotnetPin $pin -e class com.vibecode.mobile.DotNetBridgeFlowTest com.vibecode.mobile.debug.test/androidx.test.runner.AndroidJUnitRunner
+$gradle = Get-ChildItem artifacts/gradle/gradle-*/bin/gradle.bat | Select-Object -First 1
+& $gradle.FullName -p mobile/VibeCodeMobile :app:testDebugUnitTest --tests '*DesktopRelayTest' --rerun
 ```
 
-The emulator reaches Windows loopback through `10.0.2.2`. Start a fresh host for each test run: successful
-pairing consumes the test code. Synthetic code `123456` is deliberately known and never touches live pairing.
-The Android test covers actual signed reads, UTF-8 prompt dispatch into the fake adapter, model/effort/mode,
-permission/question/plan responses, queue cancellation, stop, rename, forbidden routes, restart and revocation.
-Valid new-chat creation, undo, provider execution, hardware-backed release enrollment, and physical biometric
-authentication are not proven by this fixture.
-
-Use a rebuild after copying the template: a copied APK may retain a timestamp older than an existing desktop
-assembly, causing an incremental build to retain its previous embedded APK. Check `embedded-template-sha256.txt`
-against the release/template SHA-256 after `/fixture/build-apk`.
-
-After the Android test has unpaired, pinned HTTPS GET `/fixture/build-apk` on the control port calls the actual
-desktop `PhoneApkBuilder.Build()` twice with disposable state. It produces `personalized-first.apk` and
-`personalized-update.apk` for signature and same-signer update verification. These contain disposable test
-enrollment and must not be distributed as user builds. `/fixture/state`, `/fixture/restart`, and `/fixture/stop`
-are the other loopback controls. Stop the host after testing. Retained data contains only synthetic fixtures.
+The test reads the enrollment from a desktop-generated APK, opens the Android SSH tunnel, checks both comparison codes, approves the request through the pinned local fixture controls, and sends a signed message to the test chat. It also checks that the enrollment cannot be claimed again. Stop the fixture with Ctrl+C and discard its files and temporary server after the run.

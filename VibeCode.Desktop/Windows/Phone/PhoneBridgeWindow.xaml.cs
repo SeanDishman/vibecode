@@ -12,8 +12,9 @@ namespace VibeCode;
 /// <summary>
 /// The pairing and status surface for <see cref="PhoneBridgeService"/>.
 ///
-/// Shows listener state, local setup checks and pairing. Phone access starts only after it is enabled; that
-/// preference is restored on app launch. Local checks do not establish reachability from a phone or private VPN.
+/// Phones reach this PC only through the user's relay server, so the window is the server, the generated apps, the
+/// paired phones and, under Developer, the phone app's auto-update. Phone access starts only after it is enabled;
+/// that preference is restored on app launch.
 /// </summary>
 public partial class PhoneBridgeWindow : Window
 {
@@ -21,16 +22,15 @@ public partial class PhoneBridgeWindow : Window
     private readonly DispatcherTimer _tick;
     private readonly PhoneBridgeService _bridge = PhoneBridgeService.Instance;
     private bool _closed;
-    private bool _diagnosticsBusy;
-    private bool _diagnosticsAgain;
 
     public PhoneBridgeWindow()
     {
         InitializeComponent();
         InitializeLanShare();
-        PortBox.Text = _bridge.Port.ToString();
+        AutoUpdateToggle.IsChecked = PhoneAppUpdates.Enabled;
         _bridge.PropertyChanged += OnBridgeChanged;
         _bridge.Devices.CollectionChanged += OnDevicesChanged;
+        PhoneRelay.Instance.PropertyChanged += OnRelayChanged;
 
         // Only runs while this window is open — the countdown is the only thing that needs a per-second tick and
         // there is no reason for it to exist when nobody is watching a code expire.
@@ -38,8 +38,22 @@ public partial class PhoneBridgeWindow : Window
         _tick.Tick += (_, _) => _bridge.TickPairingCountdown();
         _tick.Start();
 
+        // A dark title bar like the rest of the app's windows; Windows otherwise draws a white one over the dark window.
+        SourceInitialized += (_, _) =>
+        {
+            try
+            {
+                var enabled = 1;
+                DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(this).Handle, 20, ref enabled, sizeof(int));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        };
+
         Refresh(recheck: true);
     }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 
     /// <summary>Shows the window, or brings the existing one forward. One bridge, one window.</summary>
     public static void Open(Window owner)
@@ -54,12 +68,44 @@ public partial class PhoneBridgeWindow : Window
         _open.Show();
     }
 
+    private static bool _promptHooked;
+
+    /// <summary>Asks the user about every phone that opens a generated app. Hooked once for the life of the app, so
+    /// the question comes up whether or not this window is open.</summary>
+    public static void HookPairingPrompt()
+    {
+        if (_promptHooked) return;
+        _promptHooked = true;
+        PhoneBridgeService.Instance.PairingRequested += app =>
+            Application.Current?.Dispatcher.BeginInvoke(() => AskToAllow(app));
+    }
+
+    /// <summary>The only step of pairing that needs a person: nothing is typed on the phone, so this is where the user
+    /// proves the phone in their hand is the one asking - both screens show the same code.</summary>
+    private static void AskToAllow(PhoneEnrolment app)
+    {
+        if (!app.AwaitingApproval) return;
+        var code = app.RequestCode.Length == 6 ? $"{app.RequestCode[..3]} {app.RequestCode[3..]}" : app.RequestCode;
+        var file = System.IO.Path.GetFileName(app.ApkPath);
+        var text = $"\"{app.RequestName}\" opened {(file.Length > 0 ? file : "a VibeCode app")} and is asking to connect to this PC.\n\n"
+                   + $"Code on that phone:   {code}\n\n"
+                   + "Choose Yes only if the phone in your hand shows this same code. Once allowed, it can see and run your "
+                   + "chats from anywhere.\n\nNo refuses it, and that app file can never be used again.";
+        var owner = (Window?)_open ?? Application.Current?.MainWindow;
+        var answer = owner is { IsVisible: true }
+            ? MessageBox.Show(owner, text, "Allow this phone?", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+            : MessageBox.Show(text, "Allow this phone?", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (answer == MessageBoxResult.Yes) PhoneBridgeService.Instance.ApproveEnrolment(app.Id);
+        else PhoneBridgeService.Instance.RefuseEnrolment(app.Id);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
         _tick.Stop();
         _bridge.PropertyChanged -= OnBridgeChanged;
         _bridge.Devices.CollectionChanged -= OnDevicesChanged;
+        PhoneRelay.Instance.PropertyChanged -= OnRelayChanged;
         DisposeLanShare();
         // Leaving pairing open behind a closed window would mean a code nobody can read is still accepted.
         _bridge.ClosePairing();
@@ -89,173 +135,199 @@ public partial class PhoneBridgeWindow : Window
         if (_closed) return;
 
         PowerButton.Content = _bridge.Running ? "Turn off" : "Turn on";
-        PairIdlePanel.Visibility = _bridge.Running && !_bridge.PairingOpen ? Visibility.Visible : Visibility.Collapsed;
         NoDevices.Visibility = _bridge.Devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ErrorLine.Text = _bridge.Error;
         ErrorLine.Visibility = _bridge.HasError ? Visibility.Visible : Visibility.Collapsed;
+        RefreshRelay();
         RefreshApk();
-        if (recheck)
+        RefreshAutoUpdate();
+        // LAN Share still serves app downloads on the local network, so it needs this PC's current addresses.
+        if (recheck) LanShareService.Instance.RefreshAddresses();
+    }
+
+    // ---------------- relay server ----------------
+
+    private bool _relayBusy;
+
+    private void OnRelayChanged(object? sender, PropertyChangedEventArgs e) => Refresh();
+
+    private void RefreshRelay()
+    {
+        var relay = PhoneRelay.Instance;
+        var settings = relay.Settings;
+        var ready = settings?.IsComplete == true;
+        RelaySetupPanel.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        RelayReadyPanel.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        RelaySetupButton.IsEnabled = !_relayBusy;
+        if (ready)
         {
-            _bridge.RefreshAddresses();
-            LanShareService.Instance.RefreshAddresses();
-            RefreshDiagnostics();
+            RelayDetails.Text = $"{settings!.User}@{settings.Host}:{settings.Port}\nHost key {settings.HostKeyFingerprint}";
+            if (!_relayBusy) ShowRelayStatus(relay.Status.Length > 0 ? relay.Status : "Starting the relay…", relay.Connected ? "Green" : "Amber");
+        }
+        else if (!_relayBusy)
+        {
+            ShowRelayStatus("Not set up yet. Your phone reaches this PC only through a server, so connect one first.", "Muted");
         }
     }
 
-    /// <summary>
-    /// Rebuilds the "why can't my phone see this PC" list.
-    ///
-    /// This is the panel that exists because the failure it describes is invisible: a VPN blocking the LAN, a
-    /// missing firewall rule and a healthy-but-idle bridge all look exactly the same from the handset, which shows
-    /// a spinner and nothing else. Anything with a fix gets a button, because telling a user to go and edit
-    /// firewall rules by hand is not an answer.
-    /// </summary>
-    private void RefreshDiagnostics()
+    private void ShowRelayStatus(string text, string brush)
     {
-        // A window can be constructed before the normal application dispatcher loop installs its context.
-        // Enter through the dispatcher so every continuation below returns to the window's owning thread.
-        Dispatcher.BeginInvoke(new Action(RefreshDiagnosticsAsync));
+        RelayStatus.Text = text;
+        RelayStatus.Foreground = (System.Windows.Media.Brush)FindResource(brush);
     }
 
-    private async void RefreshDiagnosticsAsync()
+    /// <summary>The form as a login: host, port, user, password and key file. Null, with the reason shown, when it is
+    /// not complete. A key file stands in for the password.</summary>
+    private (string Host, int Port, string User, string Password, string? KeyFile)? ReadRelayLogin(Action<string> fail)
     {
-        if (_closed) return;
-        if (_diagnosticsBusy)
+        var address = RelayHostBox.Text.Trim();
+        var user = RelayUserBox.Text.Trim();
+        var password = RelayPasswordBox.Password;
+        var keyFile = RelayKeyBox.Text.Trim().Trim('"');
+        var port = 22;
+        var host = address;
+        var colon = address.LastIndexOf(':');
+        if (colon > 0 && address.IndexOf(':') == colon)   // host:port (bare IPv6 has several colons)
         {
-            _diagnosticsAgain = true;
-            return;
+            if (!int.TryParse(address[(colon + 1)..], out port) || port is < 1 or > 65535)
+            {
+                fail("That port is not a number between 1 and 65535.");
+                return null;
+            }
+            host = address[..colon];
         }
-        _diagnosticsBusy = true;
-        DiagnosticsCard.Visibility = Visibility.Visible;
-        DiagnosticsCheckButton.IsEnabled = false;
+        host = host.Trim('[', ']');
+        if (host.Length == 0 || user.Length == 0 || password.Length == 0 && keyFile.Length == 0)
+        {
+            fail("Enter the server address, the SSH username, and its password or key file.");
+            return null;
+        }
+        return (host, port, user, password, keyFile.Length > 0 ? keyFile : null);
+    }
+
+    /// <summary>The server key the user confirmed in this window, so testing and then connecting asks only once.</summary>
+    private (string Host, int Port, RelayHostKey Key)? _confirmedServer;
+
+    /// <summary>The server's host key, confirmed by the user (once per server while this window is open). Null when they
+    /// said it is not theirs.</summary>
+    private async Task<RelayHostKey?> ConfirmServerAsync(string host, int port, bool forPassword, Action<string> status)
+    {
+        if (_confirmedServer is { } known && known.Host.Equals(host, StringComparison.OrdinalIgnoreCase) && known.Port == port)
+            return known.Key;
+        status($"Reading {host}'s identity…");
+        var key = await PhoneRelay.ProbeHostKeyAsync(host, port);
+        var answer = MessageBox.Show(this,
+            $"{host} identifies itself with this {key.Name} key:\n\n{key.Fingerprint}\n\n"
+            + (forPassword ? "Before your password is sent, make sure it is your server." : "Make sure it is your server.")
+            + " On the server, this command shows its fingerprint:\n\n"
+            + $"ssh-keygen -lf /etc/ssh/ssh_host_{KeyFileName(key.Name)}_key.pub\n\nDoes it match?",
+            "Confirm your server", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return null;
+        _confirmedServer = (host, port, key);
+        return key;
+    }
+
+    private static string LoginError(Exception ex) => ex switch
+    {
+        Renci.SshNet.Common.SshAuthenticationException => "The server refused that login: wrong username, password or key.",
+        System.Net.Sockets.SocketException or Renci.SshNet.Common.SshConnectionException or Renci.SshNet.Common.SshOperationTimeoutException
+            => $"Couldn't reach the server: {ex.Message}",
+        _ => ex.Message,
+    };
+
+    private async void OnRelayTest(object sender, RoutedEventArgs e)
+    {
+        void Say(string text, bool error = false)
+        {
+            ShowRelayStatus(text, error ? "Red" : "Muted");
+        }
+        if (ReadRelayLogin(text => Say(text, error: true)) is not { } login) return;
+        RelayTestButton.IsEnabled = false;
         try
         {
-            do
-            {
-                _diagnosticsAgain = false;
-                DiagnosticsTitle.Text = "Checking this PC…";
-                List<PhoneProblem> problems;
-                try
-                {
-                    problems = await Task.Run(PhoneReachability.Check);
-                }
-                catch (Exception ex)
-                {
-                    CrashLog.Note("PhoneBridge", $"reachability check failed - {ex.Message}");
-                    problems = new List<PhoneProblem>
-                    {
-                        new("Local checks could not finish", "Try Check again. Phone and remote connectivity have not been verified.", Blocking: false),
-                    };
-                }
-                if (_closed) return;
+            var pinned = await ConfirmServerAsync(login.Host, login.Port, forPassword: login.KeyFile is null, text => Say(text));
+            if (pinned is null) return;
+            Say($"Testing {login.User}@{login.Host}…");
+            await PhoneRelay.TestLoginAsync(login.Host, login.Port, login.User, login.Password, login.KeyFile, pinned);
+            Say($"The login works: {login.User}@{login.Host}"
+                + (login.KeyFile is null ? " with that password." : $" with the key {Path.GetFileName(login.KeyFile)}.")
+                + " Press Connect the server to set the relay up.");
+            RelayStatus.Foreground = (System.Windows.Media.Brush)FindResource("Green");
+        }
+        catch (Exception ex)
+        {
+            Say("Test failed. " + LoginError(ex), error: true);
+            CrashLog.Note("PhoneRelay", $"login test failed - {ex.GetType().Name}: {ex.Message}");
+        }
+        finally { RelayTestButton.IsEnabled = true; }
+    }
 
-                DiagnosticsList.Children.Clear();
-                DiagnosticsTitle.Text = problems.Any(p => p.Blocking)
-                    ? "Connection setup needs attention"
-                    : "Local connection checks";
-                if (problems.Count == 0)
-                    problems.Add(new PhoneProblem("No local setup issue detected",
-                        "This check does not test your phone's route or remote access. Connect from the phone to verify it.", Blocking: false));
-                foreach (var problem in problems) DiagnosticsList.Children.Add(BuildProblemRow(problem));
-            } while (_diagnosticsAgain);
+    private async void OnRelaySetup(object sender, RoutedEventArgs e)
+    {
+        if (ReadRelayLogin(text => ShowRelayStatus(text, "Red")) is not { } login) return;
+
+        _relayBusy = true;
+        RelaySetupButton.IsEnabled = false;
+        try
+        {
+            var key = await ConfirmServerAsync(login.Host, login.Port, forPassword: login.KeyFile is null,
+                text => ShowRelayStatus(text, "Muted"));
+            if (key is null)
+            {
+                ShowRelayStatus("Cancelled. Nothing was sent to the server.", "Muted");
+                return;
+            }
+            var progress = new Progress<string>(step => ShowRelayStatus(step + "…", "Muted"));
+            await PhoneRelay.Instance.SetUpAsync(login.Host, login.Port, login.User, login.Password, key, progress, keyFile: login.KeyFile);
+            RelayPasswordBox.Clear();
+        }
+        catch (Exception ex)
+        {
+            ShowRelayStatus(ex is Renci.SshNet.Common.SshAuthenticationException
+                ? "The server refused that login: wrong username, password or key."
+                : $"Could not set up the relay: {ex.Message}", "Red");
+            CrashLog.Note("PhoneRelay", $"setup failed - {ex}");
         }
         finally
         {
-            _diagnosticsBusy = false;
-            if (!_closed) DiagnosticsCheckButton.IsEnabled = true;
+            _relayBusy = false;
+            Refresh();
         }
     }
 
-    private UIElement BuildProblemRow(PhoneProblem problem)
+    private static string KeyFileName(string algorithm) => algorithm switch
     {
-        var stack = new StackPanel();
-        stack.Children.Add(new TextBlock
-        {
-            Text = problem.Title,
-            FontWeight = FontWeights.SemiBold,
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = (System.Windows.Media.Brush)FindResource(problem.Blocking ? "Red" : "Amber"),
-        });
-        stack.Children.Add(new TextBlock
-        {
-            Text = problem.Detail,
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 5, 0, 0),
-            Foreground = (System.Windows.Media.Brush)FindResource("Muted"),
-        });
+        "ssh-ed25519" => "ed25519",
+        var a when a.StartsWith("ecdsa", StringComparison.Ordinal) => "ecdsa",
+        _ => "rsa",
+    };
 
-        if (problem is { FixLabel: { } label, Fix: { } fix })
-        {
-            var status = new TextBlock
-            {
-                FontSize = 10.5,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 6, 0, 0),
-                Visibility = Visibility.Collapsed,
-                Foreground = (System.Windows.Media.Brush)FindResource("Red"),
-            };
-            var button = new Button
-            {
-                Content = label,
-                Style = (Style)FindResource("PrimaryButton"),
-                Padding = new Thickness(14, 6, 14, 6),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 9, 0, 0),
-            };
-            button.Click += (_, _) =>
-            {
-                button.IsEnabled = false;
-                string result;
-                try
-                {
-                    Mouse.OverrideCursor = Cursors.Wait;
-                    result = fix();
-                }
-                catch (Exception ex)
-                {
-                    result = ex.Message;
-                }
-                finally
-                {
-                    Mouse.OverrideCursor = null;
-                }
-
-                if (result.Length == 0)
-                {
-                    // Believe the system, not the exit code: re-run every check and let the panel redraw itself.
-                    Refresh(recheck: true);
-                    return;
-                }
-                status.Text = result;
-                status.Visibility = Visibility.Visible;
-                button.IsEnabled = true;
-            };
-            stack.Children.Add(button);
-            stack.Children.Add(status);
-        }
-
-        return new Border
-        {
-            Background = (System.Windows.Media.Brush)FindResource("Bg2"),
-            CornerRadius = (CornerRadius)FindResource("Rad8"),
-            Padding = new Thickness(12, 10, 12, 11),
-            Margin = new Thickness(0, 0, 0, 8),
-            Child = stack,
-        };
+    private void OnRelayForget(object sender, RoutedEventArgs e)
+    {
+        var answer = MessageBox.Show(this,
+            "Stop using this server? Phone apps built for it will only work on your Wi-Fi until you set a server up "
+            + "again and generate new apps. Their keys stay on the server until you remove them there.",
+            "Phone", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.OK) return;
+        PhoneRelay.Instance.Forget();
+        Refresh();
     }
-
-    private void OnRecheck(object sender, RoutedEventArgs e) => Refresh(recheck: true);
 
     /// <summary>One generated app as the window lists it.</summary>
     public sealed record ApkRow(string Id, string Path, string State, System.Windows.Media.Brush StateBrush,
         bool CanCancel, bool HasFile)
     {
+        /// <summary>Six digits, or "" when this app has no code or can no longer be claimed.</summary>
+        public string Code { get; init; } = "";
+        public string CodeText => Code.Length == 6 ? $"{Code[..3]} {Code[3..]}" : Code;
+        public string CodeSpoken => "Pairing code " + string.Join(" ", Code.ToCharArray());
+        public Visibility CodeVisibility => Code.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         public string DownloadUrl { get; init; } = "";
         public System.Windows.Media.Imaging.BitmapSource? DownloadQr { get; init; }
         public Visibility DownloadVisibility => DownloadQr is null ? Visibility.Collapsed : Visibility.Visible;
         public Visibility CancelVisibility => CanCancel ? Visibility.Visible : Visibility.Collapsed;
+        /// <summary>A claimed, expired or refused app is finished; it can be cleared from the list.</summary>
+        public Visibility RemoveVisibility => CanCancel ? Visibility.Collapsed : Visibility.Visible;
         public Visibility ShowVisibility => HasFile ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -263,25 +335,36 @@ public partial class PhoneBridgeWindow : Window
     /// stays answerable without the list growing forever.</summary>
     private const int ShownFinishedApps = 3;
 
+    /// <summary>How long a finished app stays listed. Before this they stayed until three newer ones pushed them off,
+    /// which for most people meant forever.</summary>
+    internal static readonly TimeSpan FinishedAppsShownFor = TimeSpan.FromDays(1);
+
+    /// <summary>When an app stopped being usable: claimed, refused, or expired.</summary>
+    internal static DateTimeOffset FinishedAt(PhoneEnrolment e) =>
+        e.UsedAt ?? (e.Refused ? e.RequestedAt ?? e.IssuedAt : e.ExpiresAt);
+
+    internal static bool ShowsFinished(PhoneEnrolment e, DateTimeOffset now) =>
+        !e.Pending && !e.Dismissed && now - FinishedAt(e) < FinishedAppsShownFor;
+
     private void RefreshApk()
     {
         RefreshLanShare();
-        BuildApkButton.IsEnabled = PhoneApkBuilder.TemplateAvailable;
+        var server = PhoneRelay.Instance.Settings?.IsComplete == true;
+        BuildApkButton.IsEnabled = PhoneApkBuilder.TemplateAvailable && server;
         if (!PhoneApkBuilder.TemplateAvailable)
         {
             ApkList.ItemsSource = null;
             BuildApkButton.Content = "Generate the app";
-            ApkHintText.Text = "This build of VibeCode does not include the phone app, so there is nothing to "
-                               + "generate. Pair by hand below instead.";
+            ApkHintText.Text = "This build of VibeCode does not include the phone app, so there is nothing to generate.";
             return;
         }
 
         var enrolments = _bridge.Enrolments.Where(e => e.ApkPath.Length > 0).ToList();
         var shown = enrolments.Where(e => e.Pending)
-            .Concat(enrolments.Where(e => !e.Pending).Take(ShownFinishedApps))
+            .Concat(enrolments.Where(e => ShowsFinished(e, DateTimeOffset.UtcNow)).Take(ShownFinishedApps))
             .Select(e => WithLanShare(new ApkRow(e.Id, e.ApkPath, ApkState(e),
                 (System.Windows.Media.Brush)FindResource(e.Pending ? "Amber" : "Faint"),
-                e.Pending, File.Exists(e.ApkPath))))
+                e.Pending, File.Exists(e.ApkPath)) { Code = e.AwaitingApproval ? e.RequestCode : "" }))
             .ToList();
         ApkList.ItemsSource = shown;
         BuildApkButton.Content = shown.Count > 0 || _bridge.Devices.Count > 0 ? "Generate an app for another phone" : "Generate the app";
@@ -293,15 +376,41 @@ public partial class PhoneBridgeWindow : Window
             : "Copy the file to your phone and open it. Android will ask you to allow installing from this source — that "
               + "is expected for an app that did not come from the Play Store.";
         ApkHintText.Foreground = (System.Windows.Media.Brush)FindResource(_lanShare.Running ? "Muted" : "Faint");
+        if (!server)
+        {
+            // An app always comes in through the server, so there is nothing useful to build until one is connected.
+            ApkHintText.Text = "Connect your server above first: the app reaches this PC only through it.";
+            ApkHintText.Foreground = (System.Windows.Media.Brush)FindResource("Amber");
+        }
     }
+
+    // ---------------- developer ----------------
+
+    private void OnAutoUpdateChanged(object sender, RoutedEventArgs e)
+    {
+        PhoneAppUpdates.Enabled = AutoUpdateToggle.IsChecked == true;
+        RefreshAutoUpdate();
+    }
+
+    private void RefreshAutoUpdate() =>
+        AutoUpdateStatus.Text = PhoneAppUpdates.Describe(_bridge.Devices.ToList());
 
     /// <summary>The distinction that matters: an app nobody has installed yet is a live credential sitting in a file,
     /// and one that has been claimed is inert. Say which.</summary>
     private static string ApkState(PhoneEnrolment enrolment) => enrolment.Pending
-        ? $"Not set up yet. Expires {enrolment.ExpiresAt.ToLocalTime():g}. The FIRST phone to open it claims it. "
-          + "Until then, treat the file like a key."
+        ? !enrolment.Approval
+            ? $"Not set up yet. Expires {enrolment.ExpiresAt.ToLocalTime():g}. The FIRST phone to open it claims it. "
+              + "Until then, treat the file like a key."
+            : enrolment.AwaitingApproval
+                ? $"\"{enrolment.RequestName}\" opened it and is asking to connect. Allow it only if that phone shows this code."
+                : enrolment.Approved
+                    ? $"Allowed. \"{enrolment.RequestName}\" finishes connecting the next time it checks in."
+                    : $"Not set up yet. Expires {enrolment.ExpiresAt.ToLocalTime():g}. Install it and open it - nothing is "
+                      + "typed on the phone. This PC then asks you to allow it."
         : enrolment.UsedAt is null
-            ? "This enrollment has expired. Generate a new app on this PC."
+            ? enrolment.Refused
+                ? $"Refused \"{enrolment.RequestName}\" on this PC. This file can no longer set up a phone."
+                : "This enrollment has expired. Generate a new app on this PC."
         : $"Claimed by \"{enrolment.DeviceName}\" on {enrolment.UsedAt:g}. That is the only phone this file will ever "
           + "work on — anyone else who opens it is refused, even with the file in hand.";
 
@@ -343,13 +452,19 @@ public partial class PhoneBridgeWindow : Window
         Refresh();
     }
 
+    private void OnForgetApk(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: ApkRow row }) return;
+        _bridge.ForgetEnrolment(row.Id);
+        Refresh();
+    }
+
     private static void Reveal(string path)
     {
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe",
-                $"/select,\"{path}\"")
-            { UseShellExecute = true });
+                $"/select,\"{path}\"") { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -361,33 +476,6 @@ public partial class PhoneBridgeWindow : Window
     {
         if (_bridge.Running) _bridge.Stop();
         else _bridge.Start();
-        PortBox.Text = _bridge.Port.ToString();
-        Refresh();
-    }
-
-    private void OnStartPairing(object sender, RoutedEventArgs e)
-    {
-        _bridge.OpenPairing();
-        Refresh();
-    }
-
-    private void OnCancelPairing(object sender, RoutedEventArgs e)
-    {
-        _bridge.ClosePairing();
-        Refresh();
-    }
-
-    private void OnApplyPort(object sender, RoutedEventArgs e)
-    {
-        if (!int.TryParse(PortBox.Text.Trim(), out var port) || port is < 1024 or > 65535)
-        {
-            MessageBox.Show(this, "Pick a port between 1024 and 65535.", "Phone",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-            PortBox.Text = _bridge.Port.ToString();
-            return;
-        }
-        _bridge.SetPort(port);
-        PortBox.Text = _bridge.Port.ToString();
         Refresh();
     }
 

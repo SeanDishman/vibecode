@@ -14,6 +14,15 @@ namespace VibeCode.Services;
 internal sealed class PhoneAesChannel : IDisposable
 {
     internal static readonly byte[] Magic = Encoding.ASCII.GetBytes("VIBECODE-AES256-GCM-1\r\n\r\n");
+    /// <summary>
+    /// The phone's opt-in post-quantum handshake (its "ML-KEM layer" setting). Same length as <see cref="Magic"/>, so one
+    /// read tells them apart. The phone also sends an ML-KEM-768 encapsulation key; the PC answers with a ciphertext, and
+    /// the AES keys are derived from the P-256 secret AND the ML-KEM secret, so reading the traffic takes breaking both.
+    /// </summary>
+    internal static readonly byte[] HybridMagic = Encoding.ASCII.GetBytes("VIBECODE-AES256-MLKEM-1\r\n");
+    internal const int MlKemPublicKeyBytes = 1184, MlKemCiphertextBytes = 1088;
+    /// <summary>True when this connection's keys also carry an ML-KEM-768 secret.</summary>
+    internal bool PostQuantum { get; private init; }
     internal static readonly byte[] DiscoveryMagic = Encoding.ASCII.GetBytes("VIBECODE-DISCOVER-2\n");
     internal const int MaxPublicKeyBytes = 128;
     internal const int MaxRequestBytes = 1024 * 1024 + 16 * 1024 + 4;
@@ -27,8 +36,10 @@ internal sealed class PhoneAesChannel : IDisposable
         => (_sendKey, _receiveKey, _sendAad, _receiveAad) = (sendKey, receiveKey, sendAad, receiveAad);
 
     internal static PhoneAesChannel Create(ECDiffieHellman local, byte[] clientPublic, byte[] serverPublic,
-        bool server, string purpose)
+        bool server, string purpose, byte[]? kemSecret = null, byte[]? kemPublic = null, byte[]? kemCiphertext = null)
     {
+        if (kemSecret is not null && (kemPublic is not { Length: MlKemPublicKeyBytes } || kemCiphertext is not { Length: MlKemCiphertextBytes }))
+            throw new CryptographicException("Invalid ML-KEM handshake.");
         if (clientPublic.Length > MaxPublicKeyBytes || serverPublic.Length > MaxPublicKeyBytes)
             throw new CryptographicException("Invalid encryption handshake.");
         using var peer = ECDiffieHellman.Create();
@@ -36,20 +47,26 @@ internal sealed class PhoneAesChannel : IDisposable
         peer.ImportSubjectPublicKeyInfo(peerBytes, out var read);
         if (read != peerBytes.Length || peer.ExportParameters(false).Curve.Oid.Value != "1.2.840.10045.3.1.7")
             throw new CryptographicException("P-256 is required.");
-        var secret = local.DeriveRawSecretAgreement(peer.PublicKey);
+        var ecdh = local.DeriveRawSecretAgreement(peer.PublicKey);
+        // Hybrid: both secrets feed HKDF, and the salt binds the ML-KEM key and ciphertext beside both P-256 keys.
+        var secret = kemSecret is null ? ecdh : ecdh.Concat(kemSecret).ToArray();
+        if (kemSecret is not null) CryptographicOperations.ZeroMemory(ecdh);
         try
         {
-            var context = Encoding.ASCII.GetBytes("vibecode-aes256-gcm-v1/" + purpose);
-            var salt = SHA256.HashData(context.Concat(clientPublic).Concat(serverPublic).ToArray());
+            var context = Encoding.ASCII.GetBytes((kemSecret is null ? "vibecode-aes256-gcm-v1/" : "vibecode-aes256-mlkem768-v1/") + purpose);
+            var transcript = context.Concat(clientPublic).Concat(serverPublic);
+            if (kemSecret is not null) transcript = transcript.Concat(kemPublic!).Concat(kemCiphertext!);
+            var salt = SHA256.HashData(transcript.ToArray());
             var toPc = Encoding.ASCII.GetBytes("phone-to-pc");
             var toPhone = Encoding.ASCII.GetBytes("pc-to-phone");
             var requestKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, secret, 32, salt, toPc);
             var responseKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, secret, 32, salt, toPhone);
             var requestAad = salt.Concat(toPc).ToArray();
             var responseAad = salt.Concat(toPhone).ToArray();
+            var postQuantum = kemSecret is not null;
             return server
-                ? new(responseKey, requestKey, responseAad, requestAad)
-                : new(requestKey, responseKey, requestAad, responseAad);
+                ? new(responseKey, requestKey, responseAad, requestAad) { PostQuantum = postQuantum }
+                : new(requestKey, responseKey, requestAad, responseAad) { PostQuantum = postQuantum };
         }
         finally { CryptographicOperations.ZeroMemory(secret); }
     }
@@ -58,18 +75,43 @@ internal sealed class PhoneAesChannel : IDisposable
     {
         var magic = new byte[Magic.Length];
         await stream.ReadExactlyAsync(magic, cancel).ConfigureAwait(false);
-        if (!magic.AsSpan().SequenceEqual(Magic)) throw new CryptographicException("AES-256 is required.");
+        var hybrid = magic.AsSpan().SequenceEqual(HybridMagic);
+        if (!hybrid && !magic.AsSpan().SequenceEqual(Magic)) throw new CryptographicException("AES-256 is required.");
         var clientPublic = await ReadBlobAsync(stream, MaxPublicKeyBytes, cancel).ConfigureAwait(false);
+        byte[]? kemPublic = null, kemCiphertext = null, kemSecret = null;
+        if (hybrid)
+        {
+            kemPublic = await ReadBlobAsync(stream, MlKemPublicKeyBytes, cancel).ConfigureAwait(false);
+            (kemCiphertext, kemSecret) = MlKemEncapsulate(kemPublic);
+        }
         using var key = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         var serverPublic = key.ExportSubjectPublicKeyInfo();
-        var channel = Create(key, clientPublic, serverPublic, server: true, "bridge");
+        PhoneAesChannel channel;
+        try { channel = Create(key, clientPublic, serverPublic, server: true, "bridge", kemSecret, kemPublic, kemCiphertext); }
+        finally { if (kemSecret is not null) CryptographicOperations.ZeroMemory(kemSecret); }
         try
         {
-            await stream.WriteAsync(Magic, cancel).ConfigureAwait(false);
+            await stream.WriteAsync(hybrid ? HybridMagic : Magic, cancel).ConfigureAwait(false);
             await WriteBlobAsync(stream, serverPublic, cancel).ConfigureAwait(false);
+            if (hybrid) await WriteBlobAsync(stream, kemCiphertext!, cancel).ConfigureAwait(false);
             return channel;
         }
         catch { channel.Dispose(); throw; }
+    }
+
+    /// <summary>ML-KEM-768 (FIPS 203) encapsulation to the phone's key, through Bouncy Castle: .NET 8 has no ML-KEM of
+    /// its own. Returns the ciphertext for the phone and the 32-byte shared secret.</summary>
+    internal static (byte[] Ciphertext, byte[] Secret) MlKemEncapsulate(byte[] encapsulationKey)
+    {
+        if (encapsulationKey.Length != MlKemPublicKeyBytes) throw new CryptographicException("ML-KEM-768 is required.");
+        var parameters = Org.BouncyCastle.Crypto.Parameters.MLKemParameters.ml_kem_768;
+        var publicKey = Org.BouncyCastle.Crypto.Parameters.MLKemPublicKeyParameters.FromEncoding(parameters, encapsulationKey);
+        var kem = new Org.BouncyCastle.Crypto.Kems.MLKemEncapsulator(parameters);
+        kem.Init(new Org.BouncyCastle.Crypto.Parameters.ParametersWithRandom(publicKey, new Org.BouncyCastle.Security.SecureRandom()));
+        var ciphertext = new byte[kem.EncapsulationLength];
+        var secret = new byte[kem.SecretLength];
+        kem.Encapsulate(ciphertext, 0, ciphertext.Length, secret, 0, secret.Length);
+        return (ciphertext, secret);
     }
 
     internal byte[] Seal(byte[] plain)

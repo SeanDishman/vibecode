@@ -22,18 +22,25 @@ data class EnrolmentConfig(
     val fingerprint: String,
     val pcName: String,
     val secret: String,
+    /** The PC asks its user to allow this phone the first time the app opens. Nothing is typed on the phone. */
+    val approval: Boolean = false,
+    /** The user's relay server, when the PC has one: how the app reaches it away from home Wi-Fi. */
+    val relay: RelayConfig? = null,
+    /** This app's own SSH key (PKCS#8), authorized on the relay server for the forwarded port only. */
+    val relayKey: ByteArray = byteArrayOf(),
+    /** Which phone app build the PC made this copy from. Sent when asking the PC for an update; empty in older apps. */
+    val build: String = "",
 ) {
     companion object {
         private const val ASSET = "vibecode-enroll.vcenroll"
 
         /** Reads the baked configuration, or null when this is a generic build. */
         fun load(context: Context): EnrolmentConfig? = runCatching {
-            val raw = context.assets.open(ASSET).use { it.readBytes() }
-                .toString(Charsets.UTF_8)
-                // The slot is a fixed size and space-padded by the desktop so the APK's zip entry never changes
-                // length; the padding is not part of the JSON.
-                .trim()
-            val o = JSONObject(raw)
+            context.assets.open(ASSET).bufferedReader(Charsets.UTF_8).use { parse(it.readText()) }
+        }.getOrNull()
+
+        internal fun parse(slot: String): EnrolmentConfig? = runCatching {
+            val o = JSONObject(slot.trim())
             if (!o.optBoolean("configured")) return null
 
             val hostArray = o.optJSONArray("hosts")
@@ -47,7 +54,19 @@ data class EnrolmentConfig(
                 fingerprint = o.optString("fingerprint"),
                 pcName = o.optString("pcName"),
                 secret = o.optString("secret"),
+                approval = o.optBoolean("approval"),
+                relay = o.optJSONObject("relay")?.let { r ->
+                    RelayConfig(r.optString("host"), r.optInt("port", 22), r.optString("user"),
+                        r.optString("hostKeyName"), r.optString("hostKey"), r.optInt("remotePort"))
+                },
+                relayKey = runCatching { java.util.Base64.getDecoder().decode(o.optString("relayKey")) }.getOrDefault(byteArrayOf()),
+                build = o.optString("build").filter { it.isLetterOrDigit() }.take(64),
             )
+            val relay = config.relay
+            if (relay != null && (relay.host.isBlank() || relay.host.any { it.isWhitespace() || it in "/\\?#@'\"" } ||
+                    relay.port !in 1..65535 || relay.remotePort !in 1..65535 || relay.user.isBlank() ||
+                    relay.user.any { it.isWhitespace() } || !relay.hostKey.matches(Regex("[A-Za-z0-9+/=]{20,}")) ||
+                    relay.hostKeyName.isBlank() || config.relayKey.isEmpty())) return null
             // A half-filled slot is worse than none: it would send the app looking for a PC it cannot verify.
             if (config.hosts.isEmpty() || !config.fingerprint.matches(Regex("[0-9a-fA-F]{64}")) ||
                 config.port !in 1..65535 || !config.secret.matches(Regex("[A-Za-z0-9_-]{43}")) ||

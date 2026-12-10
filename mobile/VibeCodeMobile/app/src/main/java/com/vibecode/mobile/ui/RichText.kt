@@ -31,8 +31,8 @@ import androidx.compose.ui.unit.dp
  * Agents write fenced code, `inline code`, **bold** and bullet lists constantly, and rendering those as literal
  * asterisks and backticks is the difference between a transcript you can read on a bus and a wall of noise. A
  * full CommonMark renderer would be a dependency and a scrolling-performance problem for a screen whose longest
- * message is usually a shell transcript, so this handles the four things that actually show up and leaves
- * everything else as plain text.
+ * message is usually a shell transcript, so this handles the few things that actually show up (fences, inline
+ * code, emphasis, bullets, headings) and leaves everything else as plain text.
  */
 @Composable
 fun RichText(
@@ -125,11 +125,19 @@ private fun splitBlocks(text: String): List<Block> {
     return blocks
 }
 
-/** Handles `code`, **bold**, *italic*, and turns "- " / "* " list markers into real bullets. */
+/** "## Title" (one to six hashes, then a space); optional closing hashes are dropped too. */
+private val Heading = Regex("^#{1,6}\\s+(.*)$")
+
+/**
+ * Handles `code`, **bold**, *italic*, turns "- " / "* " list markers into real bullets, and shows "## Heading"
+ * lines - which Claude uses for nearly every plan and summary - as bold text instead of a row of hashes.
+ */
 private fun inline(source: String): AnnotatedString = buildAnnotatedString {
     val text = source.lines().joinToString("\n") { line ->
         val trimmed = line.trimStart()
+        val heading = Heading.matchEntire(trimmed)
         when {
+            heading != null -> heading.groupValues[1].replace("**", "").trimEnd('#', ' ').let { if (it.isBlank()) "" else "**$it**" }
             trimmed.startsWith("- ") || trimmed.startsWith("* ") ->
                 line.substring(0, line.length - trimmed.length) + "•  " + trimmed.substring(2)
             else -> line

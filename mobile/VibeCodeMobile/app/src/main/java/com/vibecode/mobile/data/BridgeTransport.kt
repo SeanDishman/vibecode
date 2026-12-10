@@ -9,8 +9,10 @@ import javax.net.ssl.SSLSocket
 internal object BridgeTransport {
     data class Reply(val status: Int, val body: String)
 
+    /** With [relay], the TLS connection runs through the user's relay server instead of the local network; the
+     *  pin, the AES layer and the signed request are exactly the same either way. */
     fun exchange(address: BridgeAddress, pin: String?, onSeen: ((String) -> Unit)?, method: String,
-                 path: String, body: ByteArray?, headers: Map<String, String>): Reply {
+                 path: String, body: ByteArray?, headers: Map<String, String>, relay: RelayTunnel? = null): Reply {
         require(method in listOf("GET", "POST") && path.startsWith('/') && path.none { it.isWhitespace() || it.isISOControl() })
         require(headers.all { (name, value) -> name.none { it.isWhitespace() || it.isISOControl() || it == ':' } &&
             value.none { it.isISOControl() } })
@@ -24,7 +26,12 @@ internal object BridgeTransport {
         try {
             require(request.size <= AesChannel.MAX_REQUEST_BYTES) { "This request is too large." }
             Socket().use { raw ->
-                raw.connect(InetSocketAddress(address.host.removeSurrounding("[", "]"), address.port), 8_000)
+                if (relay != null) {
+                    try { raw.connect(InetSocketAddress("127.0.0.1", relay.localPort()), 15_000) }
+                    catch (e: IOException) { relay.close(); throw e }   // a dead session is rebuilt on the next request
+                } else {
+                    raw.connect(InetSocketAddress(address.host.removeSurrounding("[", "]"), address.port), 8_000)
+                }
                 raw.soTimeout = 45_000
                 (PinnedTls.socketFactory(pin, onSeen).createSocket(raw, address.host, address.port, true) as SSLSocket).use { tls ->
                     tls.soTimeout = 45_000

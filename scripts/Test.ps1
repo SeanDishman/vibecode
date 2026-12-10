@@ -38,6 +38,9 @@ try {
     Invoke-Regression VibeCode.McpHostTests @('--only=shared')
     Invoke-Regression VibeCode.McpHostTests @('--only=ui')
     Invoke-Regression VibeCode.AutoScrollTests
+    Invoke-Regression VibeCode.PhoneConnectivityTests
+    Invoke-Regression VibeCode.PhoneMirrorTests
+    Invoke-Regression VibeCode.PhoneSecurityTests
     Invoke-Regression VibeCode.BridgeTerminalTests
     Invoke-Regression VibeCode.BridgeTerminalTests @('--cli-setup-only')
     Invoke-Regression VibeCode.BridgeTerminalTests @('--removed-gemini-only')

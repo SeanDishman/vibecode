@@ -20,6 +20,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the public phone template
+        shell: pwsh
+        run: ./scripts/Build-Mobile.ps1
+      - name: Test the phone server
+        run: node --test mobile/VibeCodeMobile/server/test/server.test.js
       - name: Verify source and run regressions
         shell: pwsh
         run: ./scripts/Test.ps1

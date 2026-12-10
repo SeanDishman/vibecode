@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Security;
@@ -71,6 +72,7 @@ public sealed class PhoneBridgeService : Observable
     private Dispatcher? _ui;
     private readonly List<PhoneDevice> _devices = new();
     private readonly PhoneRequestProof _requestProof = new();
+    private readonly Dictionary<string, DateTimeOffset> _refusalNotes = new(StringComparer.Ordinal);
     private readonly AsyncLocal<PhoneDevice?> _requestDevice = new();
     private readonly AsyncLocal<CancellationToken> _requestCancellation = new();
     private readonly Dictionary<string, (int Failures, DateTime Until)> _lockouts = new(StringComparer.Ordinal);
@@ -85,6 +87,8 @@ public sealed class PhoneBridgeService : Observable
     private int _pairingAttempts;
     /// <summary>Generated APKs, one per phone. Any number may be outstanding at once; each secret is single-use.</summary>
     private readonly List<PhoneEnrolment> _enrolments = new();
+    /// <summary>Apps whose waiting phone this run of the PC has already asked the user about.</summary>
+    private readonly HashSet<string> _asked = new();
     private int _enrolAttempts;
 
     private PhoneBridgeService()
@@ -197,7 +201,10 @@ public sealed class PhoneBridgeService : Observable
         if (AppSettings.Current.PhoneEnabled && AppSettings.Current.PhoneBridgeEnabled) Start();
     }
 
-    public void Start() => Start(IPAddress.Any);
+    /// <summary>Phones reach this PC only through the user's relay server, whose tunnel arrives on loopback (see
+    /// <see cref="PhoneRelay"/>), so the bridge no longer listens on the local network at all. LAN Share, which only
+    /// serves app downloads, is a separate listener.</summary>
+    public void Start() => Start(IPAddress.Loopback);
 
     // Keep runtime tests on loopback without changing the production listener's address policy.
     internal void Start(IPAddress listenAddress)
@@ -221,10 +228,13 @@ public sealed class PhoneBridgeService : Observable
                 Running = true;
                 _ = Task.Run(() => AcceptLoopAsync(listener, cancel));
 
-                // Lets a phone find this PC again after its address changes, which the baked-in address list
-                // cannot survive on its own. Best effort - the bridge is fully usable without it.
-                _beacon ??= new PhoneBeacon(this);
-                _beacon.Start(Port, listenAddress);
+                // Lets a phone on the local network find this PC again after its address changes. Pointless on a
+                // loopback-only bridge, where every phone comes through the relay server. Best effort either way.
+                if (!IPAddress.IsLoopback(listenAddress))
+                {
+                    _beacon ??= new PhoneBeacon(this);
+                    _beacon.Start(Port, listenAddress);
+                }
             }
             catch (Exception ex)
             {
@@ -244,6 +254,8 @@ public sealed class PhoneBridgeService : Observable
         AppSettings.Current.PhoneBridgeEnabled = true;
         AppSettings.Current.PhoneBridgePort = Port;
         AppSettings.Current.Save();
+        // Away from home Wi-Fi the phone comes in through the user's own server, if one is set up.
+        PhoneRelay.Instance.BridgeStarted();
     }
 
     public void Stop(bool remember = true)
@@ -258,6 +270,7 @@ public sealed class PhoneBridgeService : Observable
             _cancel = null;
             Running = false;
         }
+        PhoneRelay.Instance.BridgeStopped();
         ClosePairing();
         if (!remember) return;
         AppSettings.Current.PhoneBridgeEnabled = false;
@@ -338,8 +351,11 @@ public sealed class PhoneBridgeService : Observable
     /// Mints a fresh single-use enrolment secret and returns it in the clear - the only moment it is ever
     /// readable. The caller's job is to bake it into an APK and then forget it; only the SHA-256 is kept here.
     /// Other outstanding enrolments are untouched: each APK sets up one phone, and a PC can have several phones.
+    /// The app pairs only once this PC allows the phone that opens it (see <see cref="PairingRequested"/>), so the
+    /// file on its own - emailed, synced, downloaded by someone else on the Wi-Fi - cannot claim the PC, and nothing
+    /// is ever typed on the phone.
     /// </summary>
-    public string IssueEnrolment(out string enrolmentId)
+    public string IssueEnrolment(out string enrolmentId, string relayKeyTag = "")
     {
         if (!Running) Start();
         if (!Running) throw new InvalidOperationException("The phone bridge must be running before generating an app.");
@@ -351,6 +367,8 @@ public sealed class PhoneBridgeService : Observable
             IssuedAt = DateTimeOffset.Now,
             ExpiresAt = DateTimeOffset.UtcNow.AddHours(24),
             Fingerprint = Fingerprint,
+            RelayKeyTag = relayKeyTag,
+            Approval = true,
         };
         lock (_gate)
         {
@@ -362,6 +380,39 @@ public sealed class PhoneBridgeService : Observable
         RaiseEnrolments();
         enrolmentId = enrolment.Id;
         return secret;
+    }
+
+    /// <summary>Raised on a bridge thread when a phone opens a generated app and asks to be allowed - once per app per
+    /// run of the PC. The UI asks the user and answers with <see cref="ApproveEnrolment"/> or <see cref="RefuseEnrolment"/>.</summary>
+    public event Action<PhoneEnrolment>? PairingRequested;
+
+    /// <summary>Lets the phone waiting on this app finish pairing on its next check. False when nothing is waiting.</summary>
+    public bool ApproveEnrolment(string enrolmentId) => Answer(enrolmentId, allow: true);
+
+    /// <summary>Turns the waiting phone away and spends the app for good, with its key on the relay server.</summary>
+    public bool RefuseEnrolment(string enrolmentId) => Answer(enrolmentId, allow: false);
+
+    private bool Answer(string enrolmentId, bool allow)
+    {
+        string tag;
+        lock (_gate)
+        {
+            var enrolment = _enrolments.FirstOrDefault(e => e.Id == enrolmentId);
+            if (enrolment is null || !enrolment.AwaitingApproval) return false;
+            if (allow) enrolment.Approved = true; else enrolment.Refused = true;
+            if (!PhoneBridgeStore.SaveEnrolments(_enrolments))
+            {
+                // An answer that could not be recorded is not acted on.
+                enrolment.Approved = false;
+                enrolment.Refused = false;
+                return false;
+            }
+            tag = allow ? "" : enrolment.RelayKeyTag;
+        }
+        if (tag.Length > 0) RemoveRelayKeyLater(tag);
+        if (!allow) PhoneBridgeStore.DeleteAppConfig(enrolmentId);
+        RaiseEnrolments();
+        return true;
     }
 
     /// <summary>Records where an APK ended up, so the window can point at it later.</summary>
@@ -382,6 +433,9 @@ public sealed class PhoneBridgeService : Observable
     {
         lock (_gate)
         {
+            if (_enrolments.FirstOrDefault(e => e.Id == enrolmentId) is { RelayKeyTag.Length: > 0 } cancelled)
+                RemoveRelayKeyLater(cancelled.RelayKeyTag);
+            PhoneBridgeStore.DeleteAppConfig(enrolmentId);
             var remaining = _enrolments.Where(e => e.Id != enrolmentId).ToList();
             if (!PhoneBridgeStore.SaveEnrolments(remaining))
             {
@@ -392,6 +446,48 @@ public sealed class PhoneBridgeService : Observable
             _enrolments.RemoveAll(e => e.Id == enrolmentId);
         }
         RaiseEnrolments();
+    }
+
+    /// <summary>
+    /// Clears a finished app (claimed, expired or refused) from the phone window and deletes its file. A claimed app's
+    /// phone keeps working, and its record is only marked dismissed: revoking that phone later uses it to remove the
+    /// phone's relay key. An app no phone claimed is dropped outright, with its relay key. Waiting apps are left alone -
+    /// cancelling those is <see cref="RevokeEnrolment"/>.
+    /// </summary>
+    public bool ForgetEnrolment(string enrolmentId)
+    {
+        PhoneEnrolment? gone;
+        lock (_gate)
+        {
+            gone = _enrolments.FirstOrDefault(e => e.Id == enrolmentId);
+            if (gone is null || gone.Pending) return false;
+            var claimed = gone.UsedAt is not null;
+            var remaining = claimed ? _enrolments : _enrolments.Where(e => e.Id != enrolmentId).ToList();
+            if (claimed) gone.Dismissed = true;
+            if (!PhoneBridgeStore.SaveEnrolments(remaining))
+            {
+                gone.Dismissed = false;
+                Error = "Could not remove the app from the list.";
+                return false;
+            }
+            if (!claimed)
+            {
+                _enrolments.RemoveAll(e => e.Id == enrolmentId);
+                if (gone.RelayKeyTag.Length > 0) RemoveRelayKeyLater(gone.RelayKeyTag);
+                PhoneBridgeStore.DeleteAppConfig(enrolmentId);
+            }
+        }
+        try
+        {
+            // Only files VibeCode generated into its own folder; the record that could pair with it is gone anyway.
+            var apk = Path.GetFullPath(gone.ApkPath);
+            if (gone.ApkPath.Length > 0 && apk.StartsWith(Path.GetFullPath(PhoneBridgeStore.ApkDir) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase) && File.Exists(apk))
+                File.Delete(apk);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        RaiseEnrolments();
+        return true;
     }
 
     private void RaiseEnrolments()
@@ -414,10 +510,24 @@ public sealed class PhoneBridgeService : Observable
                 return false;
             }
             _devices.RemoveAll(d => d.Id == device.Id);
+            // The phone's way through the relay server goes with it.
+            foreach (var claimed in _enrolments.Where(e => e.BoundDeviceId == device.Id && e.RelayKeyTag.Length > 0))
+                RemoveRelayKeyLater(claimed.RelayKeyTag);
+            // So does the slot its updates were built from, which holds that relay key.
+            foreach (var appId in _enrolments.Where(e => e.BoundDeviceId == device.Id).Select(e => e.Id).Append(device.AppId).Distinct())
+                PhoneBridgeStore.DeleteAppConfig(appId);
         }
         SyncDeviceView();
         return true;
     }
+
+    /// <summary>Takes a phone app's SSH key off the relay server without holding up the caller. A server that is
+    /// down right now keeps the key, which only ever reached the relay port; it is logged so it can be removed.</summary>
+    private static void RemoveRelayKeyLater(string tag) => _ = Task.Run(() =>
+    {
+        try { PhoneRelay.Instance.RemovePhoneKey(tag); }
+        catch (Exception ex) { CrashLog.Note("PhoneRelay", $"could not remove {tag} from the relay server - {ex.Message}"); }
+    });
 
     /// <summary>Throws away the TLS identity and every paired phone. The nuclear option for "someone had my
     /// laptop" - after this, no previously paired handset can connect even with its token.</summary>
@@ -440,6 +550,7 @@ public sealed class PhoneBridgeService : Observable
             _enrolments.Clear();
         }
         PhoneBridgeStore.ResetIdentity();
+        PhoneBridgeStore.DeleteAllAppConfigs();
         SyncDeviceView();
         Fingerprint = "";
         RaiseEnrolments();
@@ -791,14 +902,9 @@ public sealed class PhoneBridgeService : Observable
         var body = Encoding.UTF8.GetBytes(response.Body);
         var reason = response.Status switch
         {
-            200 => "OK",
-            400 => "Bad Request",
-            401 => "Unauthorized",
-            403 => "Forbidden",
-            404 => "Not Found",
-            429 => "Too Many Requests",
-            503 => "Service Unavailable",
-            _ => "Error",
+            200 => "OK", 202 => "Accepted", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden",
+            409 => "Conflict",
+            404 => "Not Found", 429 => "Too Many Requests", 503 => "Service Unavailable", _ => "Error",
         };
         var head = new StringBuilder()
             .Append("HTTP/1.1 ").Append(response.Status).Append(' ').Append(reason).Append("\r\n")
@@ -846,8 +952,8 @@ public sealed class PhoneBridgeService : Observable
         if (request.Path == "/api/enroll" && request.Method == "POST")
             return Enroll(request, remote);
 
-        var device = Authenticate(request, remote, out var failureStatus, out var failureReason);
-        if (device is null) return Fail(failureStatus, failureReason);
+        var device = Authenticate(request, remote, out var failure);
+        if (device is null) return failure;
 
         _requestDevice.Value = device;
         _requestCancellation.Value = cancel;
@@ -872,6 +978,13 @@ public sealed class PhoneBridgeService : Observable
         if (request.Path == "/api/unpair" && request.Method == "POST")
             return Revoke(device) ? Json(new JsonObject { ["ok"] = true }) : Fail(503, "could not persist revocation");
 
+        // Phone window > Developer > auto-update: "is there a newer app for me?", then the copy built for this phone,
+        // one piece at a time. Neither needs the desktop UI, so both are answered before the mirror check below.
+        if (request.Path == "/api/app/update" && request.Method == "GET")
+            return AppUpdate(request, device);
+        if (request.Path == "/api/app/update/chunk" && request.Method == "GET")
+            return AppUpdateChunk(request, device);
+
         var mirror = _mirror;
         if (mirror is null || _vm is null) return Fail(503, "desktop not ready");
         mirror.Touch();
@@ -882,6 +995,11 @@ public sealed class PhoneBridgeService : Observable
         // Folders the desktop already knows about, for the phone's "start a chat here" list.
         if (request.Path == "/api/folders" && request.Method == "GET")
             return await FoldersAsync().ConfigureAwait(false);
+
+        // The phone's microphone: the phone records, this PC transcribes with its own speech engine, and the text goes
+        // back into the phone's composer.
+        if (request.Path == "/api/transcribe" && request.Method == "POST")
+            return await TranscribeAsync(request, cancel).ConfigureAwait(false);
 
         // Must be matched before the /api/chats/{id} prefix below, which would otherwise read "new" as a chat id.
         if (request.Path == "/api/chats/new" && request.Method == "POST")
@@ -910,6 +1028,7 @@ public sealed class PhoneBridgeService : Observable
                 "effort" when request.Method == "POST" => await SetEffortAsync(id, request).ConfigureAwait(false),
                 "mode" when request.Method == "POST" => await SetModeAsync(id, request).ConfigureAwait(false),
                 "fast" when request.Method == "POST" => await SetFastAsync(id, request).ConfigureAwait(false),
+                "team" when request.Method == "POST" => await SetTeamAsync(id, request).ConfigureAwait(false),
                 "queue" when request.Method == "POST" => await QueueAsync(id, request).ConfigureAwait(false),
                 "pin" when request.Method == "POST" => await PinAsync(id).ConfigureAwait(false),
                 "title" when request.Method == "POST" => await TitleAsync(id, request).ConfigureAwait(false),
@@ -948,7 +1067,7 @@ public sealed class PhoneBridgeService : Observable
         var clientVersion = IntArg(request, "v", -1);
         // Opening a chat on the phone wakes a sleeping one, exactly like opening it on the desktop.
         if (clientVersion < 0)
-            await OnUi(vm => { vm.Chats.FirstOrDefault(c => c.BridgeId == id)?.Wake(); return true; }).ConfigureAwait(false);
+            await OnUi(vm => { vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id)?.Wake(); return true; }).ConfigureAwait(false);
         // Watch() only takes effect on the next rebuild, so the first request for a chat has to give the mirror
         // time to notice - otherwise opening a chat on the phone shows an empty transcript for one poll.
         var wait = WaitSeconds(request);
@@ -974,7 +1093,7 @@ public sealed class PhoneBridgeService : Observable
         }
     }
 
-    private Task<bool> ChatExistsAsync(string id) => OnUi(vm => vm.Chats.Any(c => c.BridgeId == id));
+    private Task<bool> ChatExistsAsync(string id) => OnUi(vm => vm.PhoneChats().Any(c => c.BridgeId == id));
 
     private async Task<Response> SendAsync(string id, Request request)
     {
@@ -984,8 +1103,11 @@ public sealed class PhoneBridgeService : Observable
 
         var sent = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
-            return chat is not null && chat.Send(text);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
+            // Same routing as the desktop composer: the commands its slash list offers (/announce, and a team's /stop and
+            // /message) run first; otherwise, with the robot on, a free teammate (or the swarm) takes it.
+            return chat is not null && (vm.TryRunAgentTeamCommand(chat, text.Trim())
+                || (chat.AgentTeamMode ? vm.SendToAgentTeam(chat, text, null) : chat.Send(text)));
         }).ConfigureAwait(false);
 
         return sent ? Json(new JsonObject { ["ok"] = true }) : Fail(404, "chat is not accepting messages");
@@ -995,7 +1117,7 @@ public sealed class PhoneBridgeService : Observable
     {
         var ok = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             if (chat is null) return false;
             chat.Interrupt();
             return true;
@@ -1013,7 +1135,7 @@ public sealed class PhoneBridgeService : Observable
 
         var ok = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             var perm = chat?.Items.OfType<PermItem>().FirstOrDefault(p => p.RequestId == requestId && p.IsPending);
             if (chat is null || perm is null) return false;
             chat.RespondPermission(perm, allow, always: allow && always,
@@ -1048,7 +1170,7 @@ public sealed class PhoneBridgeService : Observable
 
         var ok = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             var perm = chat?.Items.OfType<PermItem>().FirstOrDefault(p => p.RequestId == requestId && p.IsPending);
             if (chat is null || perm is null || perm.Kind != "question") return false;
 
@@ -1080,7 +1202,7 @@ public sealed class PhoneBridgeService : Observable
 
         var ok = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             var perm = chat?.Items.OfType<PermItem>().FirstOrDefault(p => p.RequestId == requestId && p.IsPending);
             if (chat is null || perm is null || perm.Kind != "plan") return false;
             chat.DecidePlan(perm, approve, autoAccept, feedback);
@@ -1097,7 +1219,7 @@ public sealed class PhoneBridgeService : Observable
     {
         var payload = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             if (chat is null) return null;
 
             var models = new JsonArray();
@@ -1213,6 +1335,27 @@ public sealed class PhoneBridgeService : Observable
         return ok ? Json(new JsonObject { ["ok"] = true }) : Fail(400, "fast mode is not available for this chat");
     }
 
+    /// <summary>The composer's robot (agent team) and three-agent (swarm) switches, through the desktop's own setters,
+    /// so a phone tap does exactly what the click does: the whole team flips together and the swarm needs the robot.</summary>
+    private async Task<Response> SetTeamAsync(string id, Request request)
+    {
+        var on = Body(request)?["on"]?.GetValue<bool>() ?? false;
+        var state = await OnUi(vm =>
+        {
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
+            if (chat is null) return (int?)null;
+            if (on && !chat.ShowAgentTeamToggle) return 409;
+            vm.SetAgentTeamMode(chat, on);
+            return chat.AgentTeamMode == on ? 200 : 409;
+        }).ConfigureAwait(false);
+        return state switch
+        {
+            null => Fail(404, "unknown chat"),
+            200 => Json(new JsonObject { ["ok"] = true, ["on"] = on }),
+            _ => Fail(409, "this chat cannot run as an agent team"),
+        };
+    }
+
     // ---------------- queue and chat lifecycle ----------------
 
     private async Task<Response> QueueAsync(string id, Request request)
@@ -1239,7 +1382,7 @@ public sealed class PhoneBridgeService : Observable
     {
         var pinned = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             if (chat is null) return (bool?)null;
             vm.TogglePin(chat);
             return chat.Pinned;
@@ -1261,7 +1404,7 @@ public sealed class PhoneBridgeService : Observable
     {
         var result = await OnUi(vm =>
         {
-            var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+            var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             if (chat is null) return 404;
             if (!chat.CanCloseChat) return 409;
             vm.CloseChat(chat);
@@ -1269,6 +1412,33 @@ public sealed class PhoneBridgeService : Observable
         }).ConfigureAwait(false);
         return result == 200 ? Json(new JsonObject { ["ok"] = true })
             : Fail(result, result == 409 ? "This chat is locked. Unlock it on the desktop before closing it." : "unknown chat");
+    }
+
+    /// <summary>Test seam: replaces the speech engine, so checks never download a model or call Groq.</summary>
+    internal static Func<byte[], CancellationToken, Task<string>>? TranscriberOverride { get; set; }
+
+    /// <summary>{"audio": base64 AAC (.m4a) or WAV} in, {"text": ...} out. "" means the recording held no speech.</summary>
+    private async Task<Response> TranscribeAsync(Request request, CancellationToken cancel)
+    {
+        var audio = Body(request)?["audio"]?.GetValue<string>();
+        if (string.IsNullOrEmpty(audio)) return Fail(400, "no audio");
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(audio); }
+        catch (FormatException) { return Fail(400, "the audio is not base64"); }
+        try
+        {
+            var wav = await Task.Run(() => PhoneAudio.ToSpeechWav(bytes), cancel).ConfigureAwait(false);
+            if (wav is null) return Json(new JsonObject { ["text"] = "" });
+            var transcribe = TranscriberOverride ?? SpeechService.Instance.TranscribeRecordingAsync;
+            var text = await transcribe(wav, cancel).ConfigureAwait(false);
+            return Json(new JsonObject { ["text"] = text.Trim() });
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            CrashLog.Note("PhoneBridge", "phone transcription failed - " + ex.Message);
+            return Fail(502, "The PC could not transcribe that: " + ex.Message);
+        }
     }
 
     // ---------------- starting a chat ----------------
@@ -1295,15 +1465,76 @@ public sealed class PhoneBridgeService : Observable
             foreach (var chat in vm.Chats.ToList()) Add(chat.Cwd);
             foreach (var project in vm.Projects.ToList()) Add(project.Cwd);
 
+            // The PC's own logins and keys, as its New chat panel lists them. A chat started from the phone runs here
+            // under one of them, so the phone never signs in to anything itself.
+            var choices = BridgeAccountChoice.Load();
+            var providers = new JsonArray();
+            foreach (var provider in BridgeProviderChoice.From(choices))
+                providers.Add(new JsonObject
+                {
+                    ["id"] = provider.Id, ["label"] = provider.Label, ["detail"] = provider.Detail, ["usable"] = provider.IsUsable,
+                });
+            var accounts = new JsonArray();
+            foreach (var account in choices)
+                accounts.Add(new JsonObject
+                {
+                    ["provider"] = account.Provider, ["id"] = account.AccountId, ["label"] = account.Label,
+                    ["detail"] = account.Detail, ["usable"] = account.IsUsable, ["default"] = account.IsDefault,
+                    ["atLimit"] = account.AtUsageLimit,
+                });
+
             return new JsonObject
             {
                 ["folders"] = folders,
                 ["preferred"] = vm.PreferredNewChatCwd,
                 ["defaultProvider"] = AppSettings.Current.DefaultProvider,
+                ["providers"] = providers,
+                ["accounts"] = accounts,
             };
         }).ConfigureAwait(false);
 
         return payload is null ? Fail(503, "desktop not ready") : Json(payload);
+    }
+
+    private Response AppUpdate(Request request, PhoneDevice device)
+    {
+        List<PhoneEnrolment> enrolments;
+        lock (_gate) enrolments = _enrolments.ToList();
+        try
+        {
+            request.Query.TryGetValue("build", out var build);
+            var before = device.AppBuild;
+            var answer = PhoneAppUpdates.Check(device, build, enrolments);
+            // The Phone window's Developer line counts phones by the build they report.
+            if (device.AppBuild != before) SyncDeviceView();
+            return Json(answer);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException)
+        {
+            CrashLog.Note("PhoneBridge", $"app update build failed - {ex.Message}");
+            return Fail(503, "the PC could not build this phone's update");
+        }
+    }
+
+    private Response AppUpdateChunk(Request request, PhoneDevice device)
+    {
+        List<PhoneEnrolment> enrolments;
+        lock (_gate) enrolments = _enrolments.ToList();
+        request.Query.TryGetValue("build", out var build);
+        if (!request.Query.TryGetValue("offset", out var raw) || !long.TryParse(raw, out var offset)) return Fail(400, "missing offset");
+        try
+        {
+            return PhoneAppUpdates.Chunk(device, build, offset, enrolments) is { } chunk
+                ? Json(chunk)
+                : Fail(404, "no update for this phone");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException)
+        {
+            CrashLog.Note("PhoneBridge", $"app update read failed - {ex.Message}");
+            return Fail(503, "the PC could not read this phone's update");
+        }
     }
 
     private async Task<Response> NewChatAsync(Request request)
@@ -1312,31 +1543,45 @@ public sealed class PhoneBridgeService : Observable
         var cwd = (body?["cwd"]?.GetValue<string>() ?? "").Trim();
         var provider = (body?["provider"]?.GetValue<string>() ?? "").Trim();
         var title = (body?["title"]?.GetValue<string>() ?? "").Trim();
+        // Null when the phone did not pick one: the provider's own default login, as on the desktop.
+        var accountId = body?["accountId"]?.GetValue<string>()?.Trim();
+        // Start it as an agent team: the new chat's robot is switched on, as a desktop click on it does, so the first
+        // message goes to a free teammate and another joins whenever all of them are busy.
+        var team = body?["team"] is JsonValue teamValue && teamValue.TryGetValue<bool>(out var teamOn) && teamOn;
 
         if (cwd.Length == 0) return Fail(400, "missing cwd");
         // The folder has to already exist. This is not a sandbox - a paired phone can already make an agent run
         // anything - but it turns a typo into a clean 400 instead of a chat spawned against a path that is not there.
         if (!Directory.Exists(cwd)) return Fail(400, "that folder does not exist on the PC");
-        if (provider.Length > 0 && provider is not ("claude" or "codex"))
+        if (provider.Length > 0 && !BridgeSetupPanel.Providers.Any(p => p.Id == provider))
             return Fail(400, "unknown provider");
 
-        var id = await OnUi(vm =>
+        // A default (null, false) answer is OnUi's "desktop not ready", kept apart from a refused account.
+        var (id, badAccount, teamOnNow) = await OnUi(vm =>
         {
+            // Only a login the PC can use right now: the phone has no sign-in prompt to fall back on.
+            if (accountId is not null && !BridgeAccountChoice.Load().Any(a =>
+                    a.Provider == ProviderModelCatalog.Normalize(provider.Length > 0 ? provider : AppSettings.Current.DefaultProvider)
+                    && a.AccountId == accountId && a.IsUsable))
+                return ((string?)null, true, false);
             var chat = vm.NewChat(
                 cwd,
                 title: title.Length > 0 ? title : null,
                 provider: provider.Length > 0 ? provider : null,
+                accountId: accountId,
                 activatePrimary: false);
-            return chat.BridgeId;
+            if (team) vm.SetAgentTeamMode(chat, true);
+            return (chat.BridgeId, false, chat.AgentTeamMode);
         }).ConfigureAwait(false);
 
-        return string.IsNullOrEmpty(id) ? Fail(503, "desktop not ready") : Json(new JsonObject { ["id"] = id });
+        if (badAccount) return Fail(400, "that account is not signed in on the PC");
+        return string.IsNullOrEmpty(id) ? Fail(503, "desktop not ready") : Json(new JsonObject { ["id"] = id, ["team"] = teamOnNow });
     }
 
     /// <summary>Runs an action against one chat on the dispatcher, returning false when the chat is gone.</summary>
     private Task<bool> WithChatAsync(string id, Func<ChatViewModel, bool> work) => OnUi(vm =>
     {
-        var chat = vm.Chats.FirstOrDefault(c => c.BridgeId == id);
+        var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
         return chat is not null && work(chat);
     });
 
@@ -1399,40 +1644,117 @@ public sealed class PhoneBridgeService : Observable
         var body = Body(request);
         var secret = StringValue(body, "secret") ?? "";
         var name = DeviceName(body);
-        var publicKey = PhoneRequestProof.NormalizePublicKey(StringValue(body, "devicePublicKey"));
+        var presentedKey = StringValue(body, "devicePublicKey") ?? "";
+        var publicKey = PhoneRequestProof.NormalizePublicKey(presentedKey);
         if (publicKey is null) return Fail(400, "a P-256 device identity is required; update the phone app");
         if (secret.Length is 0 or > 512) return Fail(400, "missing secret");
         var presented = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
 
-        string token;
-        PhoneDevice device;
+        PhoneEnrolment? asking = null;
+        JsonObject? waiting = null;
         lock (_gate)
         {
             if (_enrolments.Count == 0) return Fail(403, "this PC is not expecting a new phone");
-            // Nothing left to claim is not an attempt: say so before the attempt budget is touched, as before.
-            if (!_enrolments.Any(e => e.Pending))
-                return Fail(403, "that app enrollment was used or expired; generate a new app on the PC");
-            if (_enrolAttempts >= MaxEnrolAttempts) return Fail(429, "too many attempts");
-            _enrolAttempts++;
             // Every generated app has its own secret. Compare against all of them (each in constant time) and only
             // then decide, so the answer does not depend on how far down the list the match sat.
             PhoneEnrolment? enrolment = null;
             foreach (var candidate in _enrolments)
                 if (FixedTimeEquals(candidate.SecretHash, presented)) enrolment = candidate;
-            if (enrolment is null) return Fail(403, "that app was not built by this PC");
-            if (!enrolment.Pending) return Fail(403, "that app enrollment was used or expired; generate a new app on the PC");
+            // Only a secret this PC never issued spends the budget. A phone holding a real app checks back every few
+            // seconds while it waits for the PC to allow it: that is not guessing, and must not be locked out by it.
+            if (enrolment is null)
+            {
+                // Nothing left to claim is not an attempt either: say so before the budget is touched, as before.
+                if (!_enrolments.Any(e => e.Pending))
+                    return Fail(403, "that app enrollment was used or expired; generate a new app on the PC");
+                if (_enrolAttempts >= MaxEnrolAttempts) return Fail(429, "too many attempts");
+                _enrolAttempts++;
+                return Fail(403, "that app was not built by this PC");
+            }
+            if (!enrolment.Pending)
+                return Fail(403, enrolment.Refused
+                    ? "this PC refused this phone; generate a new app on the PC"
+                    : "that app enrollment was used or expired; generate a new app on the PC");
+            if (enrolment.Approval)
+            {
+                if (enrolment.RequestKey.Length == 0)
+                {
+                    // The first phone to open the app is the one the user is asked about, with a code from its own key.
+                    enrolment.RequestKey = publicKey;
+                    enrolment.RequestName = name;
+                    enrolment.RequestCode = PhoneEnrolment.ComparisonCode(secret, presentedKey);
+                    enrolment.RequestedAt = DateTimeOffset.UtcNow;
+                    if (!PhoneBridgeStore.SaveEnrolments(_enrolments)) return Fail(503, "could not record the request");
+                }
+                else if (!FixedTimeEquals(enrolment.RequestKey, publicKey))
+                    return Fail(409, "another phone already asked to use this app; generate a new app on the PC for this phone");
+                if (!enrolment.Approved)
+                {
+                    // Asked once per run of the PC: a prompt does not survive a restart, so the next check asks again.
+                    if (_asked.Add(enrolment.Id)) asking = enrolment;
+                    waiting = new JsonObject
+                    {
+                        ["status"] = "waiting", ["code"] = enrolment.RequestCode, ["pc"] = Environment.MachineName,
+                    };
+                }
+            }
+        }
+        if (asking is not null)
+        {
+            RaiseEnrolments();
+            try { PairingRequested?.Invoke(asking); }
+            catch (Exception ex) { CrashLog.Note("PhoneBridge", $"pairing prompt failed - {ex.Message}"); }
+        }
+        if (waiting is not null) return new Response(202, waiting.ToJsonString());
+
+        string token;
+        PhoneDevice device;
+        lock (_gate)
+        {
+            // Re-checked under the lock: two phones racing with the same app must not both be issued a token.
+            PhoneEnrolment? enrolment = null;
+            foreach (var candidate in _enrolments)
+                if (FixedTimeEquals(candidate.SecretHash, presented)) enrolment = candidate;
+            if (enrolment is null || !enrolment.Pending
+                || enrolment.Approval && (!enrolment.Approved || !FixedTimeEquals(enrolment.RequestKey, publicKey)))
+                return Fail(403, "that app enrollment was used or expired; generate a new app on the PC");
             token = Base64Url(RandomNumberGenerator.GetBytes(32));
             device = NewDevice(name, publicKey, token, remote);
             SpendEnrolment(enrolment, device, remote);
+            // A phone whose device key was lost asks again with the token of its old pairing. That entry can never
+            // sign again, so once the PC's user has allowed the phone, the new entry takes its place rather than
+            // leaving a dead twin in the list. Holding the old token is the proof that it is this phone's own entry.
+            var replaced = DeviceByToken(StringValue(body, "replaces"));
             // Persist the spent coupon BEFORE issuing/persisting the device. A failure can strand an enrollment
             // (recoverable on the desktop), but must never resurrect it or issue an unrecorded credential.
             if (!PhoneBridgeStore.SaveEnrolments(_enrolments)) return Fail(503, "could not persist enrollment claim");
-            if (!PhoneBridgeStore.SaveDevices(_devices.Append(device))) return Fail(503, "could not persist device claim");
+            if (!PhoneBridgeStore.SaveDevices(_devices.Where(d => d != replaced).Append(device)))
+                return Fail(503, "could not persist device claim");
+            if (replaced is not null)
+            {
+                _devices.Remove(replaced);
+                // The old app's way through the relay server goes with it; the new app brought its own.
+                foreach (var claimed in _enrolments.Where(e => e.BoundDeviceId == replaced.Id && e.RelayKeyTag.Length > 0))
+                    RemoveRelayKeyLater(claimed.RelayKeyTag);
+                CrashLog.Note("PhoneBridge", $"device {replaced.Id[..Math.Min(6, replaced.Id.Length)]} replaced by a new pairing");
+            }
             _devices.Add(device);
         }
         SyncDeviceView();
         RaiseEnrolments();
         return PairedResponse(device, token);
+    }
+
+    /// <summary>The paired phone a token belongs to, or null. Every stored hash is compared in constant time.
+    /// Callers hold <c>_gate</c>.</summary>
+    private PhoneDevice? DeviceByToken(string? token)
+    {
+        if (token is not { Length: > 0 and <= 128 }) return null;
+        var presented = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(token.Trim())));
+        PhoneDevice? found = null;
+        foreach (var candidate in _devices)
+            if (FixedTimeEquals(candidate.TokenHash, presented)) found = candidate;
+        return found;
     }
 
     private static void SpendEnrolment(PhoneEnrolment enrolment, PhoneDevice device, string remote)
@@ -1441,6 +1763,8 @@ public sealed class PhoneBridgeService : Observable
         enrolment.DeviceName = device.Name;
         enrolment.BoundDeviceId = device.Id;
         enrolment.BoundAddress = remote;
+        // Which app this phone runs, so its updates carry that app's slot even after the record is pruned.
+        device.AppId = enrolment.Id;
     }
 
     private static PhoneDevice NewDevice(string name, string publicKey, string token, string remote) => new()
@@ -1472,16 +1796,23 @@ public sealed class PhoneBridgeService : Observable
     private static string? StringValue(JsonObject? body, string name) =>
         body?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
-    private PhoneDevice? Authenticate(Request request, string remote, out int failureStatus, out string failureReason)
+    private PhoneDevice? Authenticate(Request request, string remote, out Response failure)
     {
-        failureStatus = 401;
-        failureReason = "This phone is not paired. Revoke its old entry on the PC, then pair the updated app again.";
+        var device = CheckDevice(request, remote, out failure, out var refusal);
+        // Which check failed, for diagnosing a phone later. Never the token, nonce or signature.
+        if (refusal is not null) CrashLog.Note("PhoneBridge", refusal);
+        return device;
+    }
+
+    private PhoneDevice? CheckDevice(Request request, string remote, out Response failure, out string? refusal)
+    {
+        failure = Fail(401, "This phone is not paired. Revoke its old entry on the PC, then pair the updated app again.");
+        refusal = null;
         lock (_gate)
         {
             if (_lockouts.TryGetValue(remote, out var state) && DateTime.UtcNow < state.Until)
             {
-                failureStatus = 429;
-                failureReason = "Too many authentication attempts. Wait one minute and retry.";
+                failure = Fail(429, "Too many authentication attempts. Wait one minute and retry.");
                 return null;
             }
             if (request.Headers.TryGetValue("Authorization", out var header) &&
@@ -1498,20 +1829,23 @@ public sealed class PhoneBridgeService : Observable
                         if (FixedTimeEquals(candidate.TokenHash, presented)) device = candidate;
                     if (device is not null && !string.IsNullOrEmpty(device.PublicKey))
                     {
-                        if (_requestProof.Verify(device.PublicKey, token, request.Method, request.Target, request.Body,
-                                request.Headers, DateTimeOffset.UtcNow))
+                        var now = DateTimeOffset.UtcNow;
+                        var proof = _requestProof.Check(device.PublicKey, token, request.Method, request.Target,
+                            request.Body, request.Headers, now);
+                        if (proof == ProofResult.Valid)
                         {
                             _lockouts.Remove(remote);
                             return device;
                         }
-                        // An epoch mismatch is safely retried after a pinned ping. Other proof failures (including
-                        // clock skew) must not make the app erase an otherwise valid pairing.
-                        if (request.Headers.TryGetValue("X-VibeCode-Epoch", out var epoch) && epoch != _requestProof.Epoch)
-                            failureReason = "The PC restarted. Refresh its authentication challenge and retry.";
-                        else
+                        failure = ProofFailure(proof, device, request, now);
+                        // A phone retrying the same refusal would fill the log, so each device and reason is noted
+                        // once per ten minutes. Keys are paired devices only, so the table stays small.
+                        var noteKey = device.Id + "/" + proof;
+                        if (proof != ProofResult.StaleEpoch &&
+                            (!_refusalNotes.TryGetValue(noteKey, out var noted) || now - noted > TimeSpan.FromMinutes(10)))
                         {
-                            failureStatus = 403;
-                            failureReason = "Device signature rejected. Check automatic date and time on both devices. If this persists, revoke this phone on the PC and pair again.";
+                            _refusalNotes[noteKey] = now;
+                            refusal = $"device {device.Id[..Math.Min(6, device.Id.Length)]} {request.Method} {request.Path} refused - {proof}";
                         }
                     }
                 }
@@ -1519,6 +1853,42 @@ public sealed class PhoneBridgeService : Observable
             NoteAuthFailure(remote);
             return null;
         }
+    }
+
+    /// <summary>
+    /// The answer to a paired phone whose request proof failed. An epoch mismatch is safely retried after a pinned
+    /// ping. Nothing else may make the app erase an otherwise valid pairing, so each answer says what actually
+    /// failed. Only "device-key" carries the PC's fingerprint of the key it paired, so the app can see for itself
+    /// whether its own key is still that one; it starts again only when it is not.
+    /// </summary>
+    private static Response ProofFailure(ProofResult proof, PhoneDevice device, Request request, DateTimeOffset now)
+    {
+        if (proof == ProofResult.StaleEpoch)
+            return Fail(401, "The PC restarted. Refresh its authentication challenge and retry.");
+        var answer = new JsonObject();
+        switch (proof)
+        {
+            case ProofResult.ClockSkew:
+                var offset = request.Headers.TryGetValue("X-VibeCode-Time", out var time) &&
+                             long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var sent)
+                    ? sent - now.ToUnixTimeSeconds() : 0;
+                answer["error"] = $"This phone's clock is {Math.Abs(offset)} seconds {(offset > 0 ? "ahead of" : "behind")} " +
+                                  "the PC's. Turn on automatic date and time on both, then retry.";
+                answer["reason"] = "clock";
+                break;
+            case ProofResult.WrongKey:
+                // A current app pairs again on its own after this answer; only an older app shows the text.
+                answer["error"] = "This phone's device key changed since it was paired, so the PC cannot recognise it. " +
+                                  "Generate a new app in the PC's Phone window and install it; it asks the PC to allow this phone again.";
+                answer["reason"] = "device-key";
+                answer["deviceKey"] = PhoneRequestProof.KeyFingerprint(device.PublicKey);
+                break;
+            default:
+                answer["error"] = "The PC could not accept this request's device proof. Retry.";
+                answer["reason"] = "proof";
+                break;
+        }
+        return new Response(403, answer.ToJsonString());
     }
 
     /// <summary>Spends one unit of an address's anonymous request budget. False once it is empty.</summary>

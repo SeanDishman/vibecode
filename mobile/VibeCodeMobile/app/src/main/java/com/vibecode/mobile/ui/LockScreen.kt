@@ -33,8 +33,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /**
- * What the app shows while locked. Deliberately says nothing about the paired PC or any chat — this is also the
- * screen behind the recents thumbnail on devices that ignore FLAG_SECURE.
+ * What the app shows while locked. Deliberately says nothing about the server or any chat — this is also the
+ * screen behind the recents thumbnail while the app is locked.
  */
 @Composable
 fun LockScreen(
@@ -62,7 +62,7 @@ fun LockScreen(
             Text(
                 if (authenticationUnavailable)
                     "Could not verify your identity. Try unlocking again, or check that a screen lock is set up in Android security settings."
-                else "This phone can send commands to your PC, so it asks who you are first.",
+                else "This phone can run commands on your server, so it asks who you are first. Its keys only work right after you unlock.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = VibeColors.Faint,
                 textAlign = TextAlign.Center,

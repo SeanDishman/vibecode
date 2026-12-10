@@ -23,7 +23,7 @@ $slotPath = Join-Path $mobileRoot 'app\src\main\assets\vibecode-enroll.vcenroll'
 & (Join-Path $PSScriptRoot 'Assert-MobileTemplate.ps1') -Path $slotPath -EnrollmentSlot
 Push-Location -LiteralPath $mobileRoot
 try {
-    $arguments = @('--no-daemon', '--console=plain', '-PvibecodeTemplate=true', ':app:assembleRelease')
+    $arguments = @('--no-daemon', '--console=plain', '-PvibecodeTemplate=true', ':app:testDebugUnitTest', ':app:assembleRelease')
     if ($Offline) { $arguments += '--offline' }
     & $gradle @arguments
     if ($LASTEXITCODE -ne 0) { throw 'Android build failed.' }

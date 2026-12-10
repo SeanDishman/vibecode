@@ -10,6 +10,7 @@ import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -73,21 +74,28 @@ object DeviceIdentity {
 
     fun publicKey(): String = Base64.encodeToString(identity().certificate.publicKey.encoded, Base64.NO_WRAP)
 
-    fun headers(method: String, target: String, body: ByteArray, token: String, epoch: String): Map<String, String> {
+    /** SHA-256 (hex) of this phone's public key, as the PC reports the key it paired: equal only for the same key. */
+    fun keyFingerprint(): String = sha256(identity().certificate.publicKey.encoded)
+
+    fun headers(method: String, target: String, body: ByteArray, token: String, epoch: String): Map<String, String> =
+        signRequest(method, target, body, token, epoch, identity().privateKey)
+
+    internal fun signRequest(method: String, target: String, body: ByteArray, token: String, epoch: String,
+                             key: PrivateKey): Map<String, String> {
         require(epoch.matches(Regex("[a-f0-9]{64}"))) { "The PC does not support device-bound authentication. Update VibeCode on the PC." }
         val timestamp = (System.currentTimeMillis() / 1000).toString()
         val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.hex()
         val canonical = listOf("vibecode-device-v1", epoch, timestamp, nonce, method, target,
             sha256(body), sha256(token.toByteArray(Charsets.UTF_8))).joinToString("\n")
         val signature = Signature.getInstance("SHA256withECDSA").apply {
-            initSign(identity().privateKey)
+            initSign(key)
             update(canonical.toByteArray(Charsets.UTF_8))
         }.sign()
         return mapOf(
             "X-VibeCode-Epoch" to epoch,
             "X-VibeCode-Time" to timestamp,
             "X-VibeCode-Nonce" to nonce,
-            "X-VibeCode-Signature" to Base64.encodeToString(signature, Base64.NO_WRAP),
+            "X-VibeCode-Signature" to signature.toBase64(),
         )
     }
 

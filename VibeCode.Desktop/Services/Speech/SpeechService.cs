@@ -720,6 +720,18 @@ public sealed class SpeechService
         { throw Stalled("transcribing"); }
     }
 
+    /// <summary>Transcribe a phone recording with the selected dictation engine without starting the desktop microphone.</summary>
+    public async Task<string> TranscribeRecordingAsync(byte[] wav, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var transcription = new SpeechTranscription(UsesGroq);
+        using var stop = cancel.Register(transcription.Cancel);
+        var text = await transcription.RunAsync(wav, (groq, audio, attempt) => groq
+            ? TranscribeGroqOrLocalAsync(audio, _ => { }, () => { }, transcription.RestartClock, attempt)
+            : TranscribeLocallyAsync(audio, _ => { }, () => { }, attempt)).ConfigureAwait(false);
+        return text.Trim();
+    }
+
     private async Task<string> TranscribeLocallyAsync(byte[] wav, Action<SpeechState> setState, Action onFallback,
         CancellationToken cancel)
     {

@@ -62,7 +62,7 @@ Choose a graph, board, lanes, or one of the animated scenes. The wall supports a
 
 - **Dictation and Jarvis:** voice input, a separate desktop-assistant conversation, and supported Windows actions. Speech services and local models are configured in Settings.
 - **Optional Second Brain:** enable the extension and configure a compatible memory service to use it. Per-chat controls govern access.
-- **Phone companion:** pair an Android device with the desktop. Building the optional mobile template enables APK generation; see below.
+- **Phone companion** lets you read and reply to desktop chats from Android through your own SSH relay. [Phone setup and upgrade guide](mobile/README.md)
 - **Workspace organization:** pin or lock chats, group them by directory, and use multiple windows or displays.
 
 With **Run in background** enabled, closing the window leaves work in the system tray. Choose **Quit** to exit the app.
@@ -115,7 +115,7 @@ Install JDK 17 and the Android SDK specified by `mobile/VibeCodeMobile/app/build
 ./scripts/Publish.ps1 -IncludeMobile
 ```
 
-The checked-in enrollment template is unpaired. Each user's pairing happens locally. Signing material, paired APKs, and enrollment credentials stay outside source control.
+The desktop personalizes the unsigned template for each phone. If you used direct pairing, configure the relay and generate a new APK. [Phone setup and upgrade guide](mobile/README.md)
 
 ## Contributing
 

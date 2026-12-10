@@ -1,9 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The only permission the app asks for. It talks to one PC on the local network and nothing else. -->
+    <!-- The app talks to one PC, through the user's own server, and nothing else. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The composer's microphone. Recordings go to the paired PC, which transcribes them. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Auto-update (the PC's Phone window > Developer): the app installs the newer copy its PC built for it. Android
+         still checks that the update is signed with this app's own key, and asks the user the first time. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Ten minutes of staying connected after the user leaves the app (KeepAliveService): a foreground service, and
+         the CPU kept awake so the connection's keepalives still go out with the screen off. Notifications only
+         decide whether its countdown can be seen. The app never asks for them, and the service runs either way. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -28,6 +40,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Android's answer to an update install: a confirmation screen to show, or why it failed. -->
+        <receiver
+            android:name=".data.UpdateReceiver"
+            android:exported="false" />
+
+        <!-- Keeps the connection to the PC open for ten minutes after the user leaves the app, then closes the app. -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

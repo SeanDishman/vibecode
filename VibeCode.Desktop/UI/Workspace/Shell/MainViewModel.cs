@@ -1520,6 +1520,26 @@ public sealed partial class MainViewModel : Observable
         else RaiseSecondaryBridgeUi();
     }
 
+    internal IEnumerable<ChatViewModel> PhoneChats() =>
+        Chats.Concat(PhoneRosters().SelectMany(bridge => bridge.Panes)).Distinct();
+
+    private IEnumerable<LiveBridge> PhoneRosters() =>
+        BridgePanes is null || _parkedBridges is null ? [] : LiveBridges();
+
+    internal Dictionary<ChatViewModel, PhoneTeam> PhoneTeams()
+    {
+        var membership = new Dictionary<ChatViewModel, PhoneTeam>();
+        foreach (var bridge in PhoneRosters())
+        {
+            var agents = bridge.Panes;
+            if (agents.Count == 0) continue;
+            var team = new PhoneTeam(agents[0].BridgeAgentId[..12],
+                agents.All(agent => agent.IsAgentTeamMember) ? "Agent team" : "Bridge", false, agents.Count);
+            foreach (var agent in agents) membership[agent] = team;
+        }
+        return membership;
+    }
+
     private IEnumerable<LiveBridge> LiveBridges()
     {
         if (BridgePanes.Count > 0)

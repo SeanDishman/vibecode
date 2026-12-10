@@ -576,7 +576,10 @@ public sealed partial class AppSettings
     // bridge - but switching it back on only restores the button, not the socket.
     public bool PhoneEnabled { get; set; }
 
-    /// <summary>Serve chats to paired phones on the local network (Settings ▸ the phone button in the titlebar).
+    /// <summary>Offer a newly bundled, personalized APK to each paired phone through its relay.</summary>
+    public bool PhoneAutoUpdate { get; set; }
+
+    /// <summary>Serve chats to paired phones through the configured SSH relay.
     /// Off unless the user has switched it on - a chat app should not open a listening socket by default.</summary>
     public bool PhoneBridgeEnabled { get; set; }
     /// <summary>TCP port the phone bridge binds. 0 means "use the default".</summary>

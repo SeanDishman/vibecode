@@ -12,54 +12,43 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Everything the app needs to talk to one paired PC. */
-data class Pairing(
-    val host: String,
-    val port: Int,
-    val fingerprint: String,
-    val token: String,
-    val pcName: String,
-) {
-    val address: String get() = "$host:$port"
-}
-
 /**
- * Where the pairing lives on the phone.
- *
- * The bearer token is a standing credential for someone's desktop, so it is not written to preferences in the
- * clear. AES-GCM protects the whole pairing, including its pin, against metadata substitution. Android Keystore
- * keeps the encryption key out of preferences; a compromised OS can still invoke keys and read app memory.
- * Request authentication additionally requires the separate non-exportable DeviceIdentity signing key.
+ * Where the server profile lives on the phone: one AES-256-GCM sealed blob in private preferences, under a key that
+ * never leaves Android Keystore. The profile holds no secrets of its own - the pins in it are what matter, and GCM
+ * stops anyone from quietly swapping them for an impostor's.
  */
 class SecureStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences("vibecode.pairing", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("vibecode.server", Context.MODE_PRIVATE)
 
-    fun load(): Pairing? {
-        prefs.getString(KEY_SEALED, null)?.let { stored ->
-            return runCatching {
-                val o = JSONObject(decrypt(stored) ?: return null)
-                Pairing(o.getString("host"), o.getInt("port"), o.getString("fingerprint"),
-                    o.getString("token"), o.optString("pc"))
-            }.getOrNull()
-        }
-        val host = prefs.getString(KEY_HOST, null) ?: return null
-        val fingerprint = prefs.getString(KEY_FINGERPRINT, null) ?: return null
-        val token = decrypt(prefs.getString(KEY_TOKEN, null) ?: return null) ?: return null
-        return Pairing(
-            host = host,
-            port = prefs.getInt(KEY_PORT, 8765),
-            fingerprint = fingerprint,
-            token = token,
-            pcName = prefs.getString(KEY_PC, "") ?: "",
-        )
+    init {
+        // Settings left by an early desktop pairing that kept its own preferences file and key. Nothing reads them.
+        // Never delete DeviceIdentity's key here: it is the live key a PC-built app signs every request with. Deleting it on each start left the saved token signed by a key the PC never saw, so
+        // the first restart after pairing (an update, a reboot, Android closing the app) locked the phone out.
+        context.getSharedPreferences("vibecode.pairing", Context.MODE_PRIVATE).edit().clear().apply()
+        runCatching { keyStore().deleteEntry("vibecode.pairing.key") }
     }
 
-    fun save(pairing: Pairing) {
-        val plain = JSONObject().put("host", pairing.host).put("port", pairing.port)
-            .put("fingerprint", pairing.fingerprint).put("token", pairing.token).put("pc", pairing.pcName)
-        check(prefs.edit().clear().putString(KEY_SEALED, encrypt(plain.toString())).commit()) {
-            "The phone could not save its pairing. Revoke the phone on the PC and pair again."
+    fun load(): ServerProfile? {
+        val stored = prefs.getString(KEY_SEALED, null) ?: return null
+        return runCatching { ServerProfile.from(JSONObject(decrypt(stored) ?: return null)) }.getOrNull()
+    }
+
+    fun save(profile: ServerProfile) {
+        check(prefs.edit().clear().putString(KEY_SEALED, encrypt(profile.toJson().toString())).commit()) {
+            "The phone could not save the server details."
+        }
+    }
+
+    /** The desktop this phone set up with: device token and PC identity, sealed like everything else here. */
+    fun loadPairing(): DesktopPairing? {
+        val stored = prefs.getString(KEY_PAIRING, null) ?: return null
+        return decrypt(stored)?.let { runCatching { DesktopPairing.from(org.json.JSONObject(it)) }.getOrNull() }
+    }
+
+    fun savePairing(pairing: DesktopPairing) {
+        check(prefs.edit().putString(KEY_PAIRING, encrypt(pairing.toJson().toString())).commit()) {
+            "Could not save this phone's pairing."
         }
     }
 
@@ -75,14 +64,8 @@ class SecureStore(context: Context) {
     private fun secretKey(): SecretKey {
         val store = keyStore()
         (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-
-        // StrongBox puts the key in a separate tamper-resistant chip rather than the main SoC's TEE. Not every
-        // device has one, and asking for it where it does not exist throws at generation time rather than
-        // degrading — so it is attempted first and the plain keystore is the fallback.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching { return generateKey(strongBox = true) }
-            // A failed StrongBox attempt can leave the alias occupied by an unusable entry; clear it so the
-            // fallback below is generating into a clean slot rather than colliding.
             runCatching { store.deleteEntry(KEY_ALIAS) }
         }
         return generateKey(strongBox = false)
@@ -90,19 +73,12 @@ class SecureStore(context: Context) {
 
     private fun generateKey(strongBox: Boolean): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
+        val spec = KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            // Refuse to reuse an IV. The default is already true; stating it means a future edit cannot quietly
-            // turn AES-GCM into a nonce-reuse bug.
             .setRandomizedEncryptionRequired(true)
-            .apply {
-                if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setIsStrongBoxBacked(true)
-            }
+            .apply { if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) setIsStrongBoxBacked(true) }
             .build()
         generator.init(spec)
         return generator.generateKey()
@@ -111,31 +87,23 @@ class SecureStore(context: Context) {
     private fun encrypt(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, secretKey()) }
         val sealed = cipher.doFinal(plain.toByteArray())
-        // GCM picks its own nonce; it has to travel with the ciphertext or nothing can be opened again.
-        val payload = cipher.iv + sealed
-        return Base64.encodeToString(payload, Base64.NO_WRAP)
+        return Base64.encodeToString(cipher.iv + sealed, Base64.NO_WRAP)
     }
 
     private fun decrypt(stored: String): String? = runCatching {
         val payload = Base64.decode(stored, Base64.NO_WRAP)
         require(payload.size >= GCM_NONCE_BYTES + 16)
-        val iv = payload.copyOfRange(0, GCM_NONCE_BYTES)
-        val sealed = payload.copyOfRange(GCM_NONCE_BYTES, payload.size)
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+            init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, payload.copyOfRange(0, GCM_NONCE_BYTES)))
         }
-        String(cipher.doFinal(sealed))
+        String(cipher.doFinal(payload, GCM_NONCE_BYTES, payload.size - GCM_NONCE_BYTES))
     }.getOrNull()
 
     private companion object {
-        const val KEY_ALIAS = "vibecode.pairing.key"
-        const val KEY_SEALED = "sealed_pairing_v2"
+        const val KEY_ALIAS = "vibecode.server.key"
+        const val KEY_SEALED = "sealed_server_v1"
+        const val KEY_PAIRING = "sealed_desktop_v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_NONCE_BYTES = 12
-        const val KEY_HOST = "host"
-        const val KEY_PORT = "port"
-        const val KEY_FINGERPRINT = "fingerprint"
-        const val KEY_TOKEN = "token"
-        const val KEY_PC = "pc"
     }
 }

@@ -27,3 +27,15 @@
 # those as missing-class errors.
 -dontwarn android.hardware.biometrics.**
 -dontwarn android.security.identity.**
+
+# JSch instantiates every cipher, KEX, MAC and signature class by name from its config table, so none of them can be
+# renamed or stripped. The Bouncy Castle classes they reference directly are kept by R8's own tracing.
+-keep class com.jcraft.jsch.** { *; }
+# Optional JSch integrations this app never uses (GSS-API, JNA, logging back-ends, Unix sockets).
+-dontwarn com.jcraft.jsch.**
+-dontwarn org.ietf.jgss.**
+-dontwarn com.sun.jna.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.slf4j.**
+-dontwarn org.newsclub.net.unix.**
+-dontwarn org.bouncycastle.**

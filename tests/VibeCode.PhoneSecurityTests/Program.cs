@@ -55,9 +55,7 @@ internal static partial class Program
         return new(StringComparer.OrdinalIgnoreCase)
         {
             ["Authorization"] = "Bearer " + token,
-            ["X-VibeCode-Epoch"] = proof.Epoch,
-            ["X-VibeCode-Time"] = time,
-            ["X-VibeCode-Nonce"] = nonce,
+            ["X-VibeCode-Epoch"] = proof.Epoch, ["X-VibeCode-Time"] = time, ["X-VibeCode-Nonce"] = nonce,
             ["X-VibeCode-Signature"] = Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(canonical),
                 HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)),
         };
@@ -99,6 +97,23 @@ internal static partial class Program
         Check("restart rejects captured request", !new PhoneRequestProof().Verify(publicKey, token, "POST", target, body,
             Signed(proof, key, token), DateTimeOffset.UtcNow));
 
+        // Each failure says what failed, so the PC can tell the phone precisely: only a signature that does not match
+        // the paired key is "WrongKey", the one answer that may send the app back to pairing.
+        ProofResult Reason(Dictionary<string, string> h) => proof.Check(publicKey, token, "POST", target, body, h, DateTimeOffset.UtcNow);
+        var once = Signed(proof, key, token);
+        Check("a good request checks as valid", Reason(once) == ProofResult.Valid);
+        Check("its replay checks as a replay, not a key problem", Reason(once) == ProofResult.Replayed);
+        Check("another key's signature checks as the wrong key", Reason(Signed(proof, stranger, token)) == ProofResult.WrongKey);
+        Check("a slow clock checks as clock skew", Reason(Signed(proof, key, token, timestamp: DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 500)) == ProofResult.ClockSkew);
+        Check("a fast clock checks as clock skew", Reason(Signed(proof, key, token, timestamp: DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 500)) == ProofResult.ClockSkew);
+        var stale = Signed(proof, key, token);
+        stale["X-VibeCode-Epoch"] = new('0', 64);
+        Check("an earlier run's epoch checks as stale", Reason(stale) == ProofResult.StaleEpoch);
+        Check("a bare token checks as malformed", Reason(new(StringComparer.OrdinalIgnoreCase) { ["Authorization"] = "Bearer " + token }) == ProofResult.Malformed);
+        Check("the key fingerprint is the SHA-256 of the SPKI",
+            PhoneRequestProof.KeyFingerprint(publicKey) == Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo())).ToLowerInvariant()
+            && PhoneRequestProof.KeyFingerprint("%%%") == "");
+
         var start = new ProcessStartInfo("java") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "InteropProof.java"));
         start.ArgumentList.Add(proof.Epoch);
@@ -111,13 +126,15 @@ internal static partial class Program
         if (process.ExitCode != 0) throw new InvalidOperationException("Java interop fixture failed: " + error);
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["X-VibeCode-Epoch"] = proof.Epoch,
-            ["X-VibeCode-Time"] = time,
-            ["X-VibeCode-Nonce"] = "0123456789abcdef0123456789abcdef",
-            ["X-VibeCode-Signature"] = output[1],
+            ["X-VibeCode-Epoch"] = proof.Epoch, ["X-VibeCode-Time"] = time,
+            ["X-VibeCode-Nonce"] = "0123456789abcdef0123456789abcdef", ["X-VibeCode-Signature"] = output[1],
         };
         Check("Java JCA signature accepted by .NET verifier", proof.Verify(output[0], "isolated-interop-token", "POST",
             "/api/chats/abc/send?v=1&wait=25", Encoding.UTF8.GetString(Convert.FromBase64String(output[2])), headers, DateTimeOffset.UtcNow));
+        // The phone compares the PC's fingerprint with SHA-256 of its own key's getEncoded() bytes. That only works if
+        // the PC stores those exact bytes, so the PC's normalization must leave a Java-encoded P-256 key unchanged.
+        Check("a Java-encoded P-256 key is stored byte for byte, so both sides hash the same bytes",
+            PhoneRequestProof.NormalizePublicKey(output[0]) == output[0]);
     }
 
     private static PhoneBridgeService NewService(string name)
@@ -209,21 +226,12 @@ internal static partial class Program
 
         service = NewService("enrollment");
         const string secret = "isolated-enrollment-secret";
-        var enrollment = new PhoneEnrolment
-        {
-            Id = "fixture",
-            SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-            IssuedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(24)
-        };
+        var enrollment = new PhoneEnrolment { Id = "fixture", SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
+            IssuedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24) };
         Enrolments(service).Add(enrollment);
         PhoneBridgeStore.SaveEnrolments(new[] { enrollment });
-        object Enroll(string supplied = secret) => Request("/api/enroll", "POST", new JsonObject
-        {
-            ["secret"] = supplied,
-            ["devicePublicKey"] = publicKey,
-            ["name"] = "Fixture"
-        }.ToJsonString());
+        object Enroll(string supplied = secret) => Request("/api/enroll", "POST", new JsonObject {
+            ["secret"] = supplied, ["devicePublicKey"] = publicKey, ["name"] = "Fixture" }.ToJsonString());
         Check("wrong enrollment secret rejected", (await Route(service, Enroll("wrong"))).Status == 403);
         enrollment.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1);
         Check("expired enrollment rejected", (await Route(service, Enroll())).Status == 403);
@@ -236,7 +244,9 @@ internal static partial class Program
         var restarted = (PhoneBridgeService)Activator.CreateInstance(ServiceType, nonPublic: true)!;
         Check("spent enrollment rejected after restart", (await Route(restarted, Enroll())).Status == 403);
 
+        await ApprovalTests(publicKey);
         await MultiplePhoneTests(publicKey, key);
+        await KeyLossTests();
 
         service = NewService("legacy");
         ((List<PhoneDevice>)GetField(service, "_devices")).Add(new PhoneDevice { TokenHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("legacy"))) });
@@ -250,6 +260,169 @@ internal static partial class Program
     }
 
     private static List<PhoneEnrolment> Enrolments(PhoneBridgeService service) => (List<PhoneEnrolment>)GetField(service, "_enrolments");
+
+    /// <summary>A generated app pairs only after the PC allows it. Nothing is typed on the phone, and the code the PC
+    /// shows comes from the asking phone's own key, so a copy of the file on another phone shows a different one.</summary>
+    private static async Task ApprovalTests(string publicKey)
+    {
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var otherPublicKey = Convert.ToBase64String(otherKey.ExportSubjectPublicKeyInfo());
+        static PhoneEnrolment App(string id, string secret) => new()
+        {
+            Id = id, SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
+            IssuedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24), Approval = true,
+        };
+        static object Enroll(string secret, string key, string name = "Pixel") => Request("/api/enroll", "POST", new JsonObject {
+            ["secret"] = secret, ["devicePublicKey"] = key, ["name"] = name }.ToJsonString());
+
+        var service = NewService("approval");
+        const string secret = "app-that-asks-the-pc";
+        var app = App("asks", secret);
+        Enrolments(service).Add(app);
+        PhoneBridgeStore.SaveEnrolments(new[] { app });
+        var prompts = new List<PhoneEnrolment>();
+        service.PairingRequested += prompts.Add;
+        var expected = PhoneEnrolment.ComparisonCode(secret, publicKey);
+
+        // The same vectors pin the phone's own code (PairingCodeTest.kt), so both screens agree.
+        Check("the PC works the code out exactly as the phone does",
+            PhoneEnrolment.ComparisonCode("app-that-asks-the-pc", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfixture") == "185749"
+            && PhoneEnrolment.ComparisonCode("s3cr3t", "key") == "613019");
+        var first = await Route(service, Enroll(secret, publicKey));
+        Check("opening the app asks the PC instead of pairing", first.Status == 202 && service.Devices.Count == 0);
+        Check("the phone is told the code the PC shows", first.Body["code"]?.GetValue<string>() == expected && expected.Length == 6);
+        Check("the PC asks the user once, naming the phone and its code",
+            prompts.Count == 1 && app.AwaitingApproval && app.RequestCode == expected && app.RequestName == "Pixel");
+        for (var i = 0; i < 12; i++) await Route(service, Enroll(secret, publicKey), "poll-" + i);
+        var still = await Route(service, Enroll(secret, publicKey));
+        Check("checking back while the PC decides is not counted as guessing", still.Status == 202 && prompts.Count == 1);
+        Check("another phone with a copy of the file is turned away", (await Route(service, Enroll(secret, otherPublicKey))).Status == 409);
+        Check("and its own screen would show a different code", PhoneEnrolment.ComparisonCode(secret, otherPublicKey) != expected);
+        Check("the request is remembered across a restart", PhoneBridgeStore.LoadEnrolments().Single().RequestCode == expected);
+        Check("nothing can be approved before a phone asks", !service.ApproveEnrolment("missing"));
+        Check("the PC allows the phone", service.ApproveEnrolment("asks") && !app.AwaitingApproval);
+        Check("the copy is still turned away after the PC allows the first phone",
+            (await Route(service, Enroll(secret, otherPublicKey))).Status == 409 && service.Devices.Count == 0);
+        var paired = await Route(service, Enroll(secret, publicKey));
+        Check("the allowed phone pairs on its next check", paired.Status == 200 && service.Devices.Count == 1 && !app.Pending);
+        Check("a paired app cannot be used again", (await Route(service, Enroll(secret, publicKey))).Status == 403);
+
+        service = NewService("approval-refused");
+        var refused = App("refused", secret);
+        Enrolments(service).Add(refused);
+        PhoneBridgeStore.SaveEnrolments(new[] { refused });
+        Check("the phone asks", (await Route(service, Enroll(secret, publicKey))).Status == 202);
+        Check("the PC refuses it", service.RefuseEnrolment("refused") && !refused.Pending);
+        var turnedAway = await Route(service, Enroll(secret, publicKey));
+        Check("a refused app never pairs, not even the phone that asked",
+            turnedAway.Status == 403 && turnedAway.Body["error"]?.GetValue<string>().Contains("refused") == true && service.Devices.Count == 0);
+        var reloaded = (PhoneBridgeService)Activator.CreateInstance(ServiceType, nonPublic: true)!;
+        Check("the refusal survives a restart", (await Route(reloaded, Enroll(secret, publicKey))).Status == 403 && reloaded.Devices.Count == 0);
+
+        // Several apps at once, the way the Phone window hands them out: each phone asks, is allowed and pairs on its own.
+        service = NewService("approval-several");
+        Enrolments(service).AddRange(new[] { App("app-a", "secret-for-phone-a"), App("app-b", "secret-for-phone-b") });
+        PhoneBridgeStore.SaveEnrolments(Enrolments(service));
+        var askedA = await Route(service, Enroll("secret-for-phone-a", publicKey, "Phone A"));
+        var askedB = await Route(service, Enroll("secret-for-phone-b", otherPublicKey, "Phone B"));
+        Check("two apps wait for the PC at the same time, each with its own code",
+            askedA.Status == 202 && askedB.Status == 202
+            && askedA.Body["code"]!.GetValue<string>() != askedB.Body["code"]!.GetValue<string>());
+        Check("allowing one app leaves the other waiting", service.ApproveEnrolment("app-b")
+            && (await Route(service, Enroll("secret-for-phone-b", otherPublicKey, "Phone B"))).Status == 200
+            && (await Route(service, Enroll("secret-for-phone-a", publicKey, "Phone A"))).Status == 202);
+        Check("the second phone pairs once allowed, alongside the first", service.ApproveEnrolment("app-a")
+            && (await Route(service, Enroll("secret-for-phone-a", publicKey, "Phone A"))).Status == 200
+            && service.Devices.Count == 2 && PhoneBridgeStore.LoadDevices().Count == 2);
+    }
+
+    /// <summary>
+    /// What happened to a real phone: it paired, then a restart of the app replaced its device key while the saved
+    /// token survived, and every request came back "Device signature rejected" with advice about clocks. The PC now
+    /// says the key changed and which key it holds; the phone asks again with a new app and its old token, and the
+    /// new pairing takes the dead one's place. Clock and replay failures never carry that answer.
+    /// </summary>
+    private static async Task KeyLossTests()
+    {
+        using var pairedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var newKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var pairedPublic = Convert.ToBase64String(pairedKey.ExportSubjectPublicKeyInfo());
+        var newPublic = Convert.ToBase64String(newKey.ExportSubjectPublicKeyInfo());
+        static string Fingerprint(ECDsa k) => Convert.ToHexString(SHA256.HashData(k.ExportSubjectPublicKeyInfo())).ToLowerInvariant();
+        static PhoneEnrolment App(string id, string secret) => new()
+        {
+            Id = id, SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
+            IssuedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24), Approval = true,
+        };
+        static object Enroll(string secret, string key, string? replaces = null)
+        {
+            var body = new JsonObject { ["secret"] = secret, ["devicePublicKey"] = key, ["name"] = "samsung fixture" };
+            if (replaces is not null) body["replaces"] = replaces;
+            return Request("/api/enroll", "POST", body.ToJsonString());
+        }
+
+        var service = NewService("key-loss");
+        Enrolments(service).AddRange(new[] { App("first-app", "first-app-secret"), App("second-app", "second-app-secret") });
+        PhoneBridgeStore.SaveEnrolments(Enrolments(service));
+        await Route(service, Enroll("first-app-secret", pairedPublic));
+        service.ApproveEnrolment("first-app");
+        var paired = await Route(service, Enroll("first-app-secret", pairedPublic));
+        var oldToken = paired.Body["token"]!.GetValue<string>();
+        var oldId = paired.Body["deviceId"]!.GetValue<string>();
+        async Task<(int Status, JsonObject Body)> Chats(ECDsa key, string token, Action<Dictionary<string, string>>? tamper = null)
+        {
+            var headers = SignedFor(service, key, token);
+            tamper?.Invoke(headers);
+            return await Route(service, Request("/api/chats", "GET", "", headers), "key-loss-" + Guid.NewGuid().ToString("n"));
+        }
+        Check("the phone pairs and its requests are accepted", paired.Status == 200 && (await Chats(pairedKey, oldToken)).Status == 503);
+
+        var lost = await Chats(newKey, oldToken);
+        Check("after the key is replaced, the PC says the key changed (not the clock)",
+            lost.Status == 403 && lost.Body["reason"]?.GetValue<string>() == "device-key"
+            && lost.Body["error"]!.GetValue<string>().Contains("key") && !lost.Body["error"]!.GetValue<string>().Contains("date and time"));
+        Check("and names the key it paired, which the phone sees is not its own",
+            lost.Body["deviceKey"]?.GetValue<string>() == Fingerprint(pairedKey) && Fingerprint(pairedKey) != Fingerprint(newKey));
+        var log = File.Exists(CrashLog.LogPath) ? File.ReadAllText(CrashLog.LogPath) : "";
+        Check("the PC log notes which check failed, without the token",
+            log.Contains($"device {oldId[..6]} GET /api/chats refused - WrongKey") && !log.Contains(oldToken));
+
+        var skewed = await Chats(pairedKey, oldToken, h =>
+        {
+            h["X-VibeCode-Time"] = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 600).ToString();
+        });
+        Check("a slow phone clock is reported as the clock, with no key to compare",
+            skewed.Status == 403 && skewed.Body["reason"]?.GetValue<string>() == "clock"
+            && skewed.Body["error"]!.GetValue<string>().Contains("behind") && skewed.Body["deviceKey"] is null);
+        var once = SignedFor(service, pairedKey, oldToken);
+        await Route(service, Request("/api/chats", "GET", "", once), "key-loss-replay-1");
+        var replayed = await Route(service, Request("/api/chats", "GET", "", once), "key-loss-replay-2");
+        Check("a replay is refused without any key to compare", replayed.Status == 403
+            && replayed.Body["reason"]?.GetValue<string>() == "proof" && replayed.Body["deviceKey"] is null);
+        Check("none of that removed the pairing", service.Devices.Count == 1 && (await Chats(pairedKey, oldToken)).Status == 503);
+
+        Check("a new app with a made-up old token asks the PC as usual",
+            (await Route(service, Enroll("second-app-secret", newPublic, "not-a-real-token"))).Status == 202);
+        service.ApproveEnrolment("second-app");
+        var again = await Route(service, Enroll("second-app-secret", newPublic, oldToken));
+        Check("once allowed, the phone pairs again with its new key", again.Status == 200
+            && (await Chats(newKey, again.Body["token"]!.GetValue<string>())).Status == 503);
+        Check("and the dead pairing is replaced, not left beside it",
+            service.Devices.Count == 1 && service.Devices.Single().Id != oldId && PhoneBridgeStore.LoadDevices().Count == 1
+            && PhoneBridgeStore.LoadDevices().Single().PublicKey == newPublic);
+        Check("the old token no longer works at all", (await Chats(pairedKey, oldToken)).Status == 401);
+
+        service = NewService("key-loss-other-phone");
+        Enrolments(service).AddRange(new[] { App("phone-a", "phone-a-secret"), App("phone-b", "phone-b-secret") });
+        PhoneBridgeStore.SaveEnrolments(Enrolments(service));
+        await Route(service, Enroll("phone-a-secret", pairedPublic));
+        service.ApproveEnrolment("phone-a");
+        await Route(service, Enroll("phone-a-secret", pairedPublic));
+        await Route(service, Enroll("phone-b-secret", newPublic));
+        service.ApproveEnrolment("phone-b");
+        Check("a second phone pairing normally leaves the first one alone",
+            (await Route(service, Enroll("phone-b-secret", newPublic))).Status == 200 && service.Devices.Count == 2);
+    }
 
     /// <summary>Signs a request the way the phone app does, against this service instance's auth epoch.</summary>
     private static Dictionary<string, string> SignedFor(PhoneBridgeService service, ECDsa key, string token,
@@ -295,18 +468,14 @@ internal static partial class Program
         service = NewService("multiple-apps");
         static PhoneEnrolment Ticket(string id, string secret) => new()
         {
-            Id = id,
-            SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
-            IssuedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = DateTimeOffset.UtcNow.AddHours(24),
+            Id = id, SecretHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
+            IssuedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24),
         };
         Enrolments(service).AddRange(new[] { Ticket("app-a", "secret-for-phone-a"), Ticket("app-b", "secret-for-phone-b") });
         PhoneBridgeStore.SaveEnrolments(Enrolments(service));
         static object Enroll(string secret, string key) => Request("/api/enroll", "POST", new JsonObject
         {
-            ["secret"] = secret,
-            ["devicePublicKey"] = key,
-            ["name"] = "Fixture",
+            ["secret"] = secret, ["devicePublicKey"] = key, ["name"] = "Fixture",
         }.ToJsonString());
         Check("two generated apps are outstanding at once", service.PendingEnrolmentCount == 2);
         Check("the second app enrolls its phone first", (await Route(service, Enroll("secret-for-phone-b", secondPublicKey))).Status == 200);

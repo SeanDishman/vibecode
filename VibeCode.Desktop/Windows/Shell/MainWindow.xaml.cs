@@ -167,6 +167,7 @@ public partial class MainWindow : Window
         // Only the primary shell owns the phone bridge: the second-monitor window shares this view model, and two
         // listeners on one port would leave the second one permanently in "address already in use".
         PhoneBridgeService.Instance.Attach(_vm, Dispatcher);
+        PhoneBridgeWindow.HookPairingPrompt();
 
         EnsureAccountManagerViews();
         _vm.AllAccounts.CollectionChanged += OnAccountManagerCollectionChanged;

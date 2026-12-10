@@ -9,7 +9,7 @@ plugins {
 // out unsigned, which is better than a build that fails on a machine that has never seen the key.
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
-    if (file.exists()) file.inputStream().use { load(it) }
+    if (!providers.gradleProperty("vibecodeTemplate").isPresent && file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -20,8 +20,8 @@ android {
         applicationId = "com.vibecode.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -74,14 +74,31 @@ android {
     }
 
     packaging {
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // JSch and Bouncy Castle are multi-release jars; Android runs none of the versioned classes.
+            excludes += "/META-INF/versions/**"
+            excludes += "/META-INF/*.SF"
+            excludes += "/META-INF/*.DSA"
+            excludes += "/META-INF/*.RSA"
+        }
     }
 
     androidResources {
-        // The enrolment blob must land in the APK STORED, at a fixed size, so the desktop can personalise a built
-        // APK by overwriting those bytes in place instead of rebuilding the zip. A compressed entry would change
-        // length the moment its contents changed, which would move every following entry.
+        // The desktop personalises a built APK by overwriting this 2 KB asset in place (its PC, relay server and
+        // single-use secret), so it must be STORED: a compressed entry would change length with its contents.
         noCompress += "vcenroll"
+    }
+
+    sourceSets {
+        // The server the app installs on the VPS (vibecode-server.js + install.sh). One copy, shared with its
+        // own Node test suite in ../server/test, packaged into the APK as assets/vps/.
+        getByName("main") { assets.srcDir("../server/payload") }
+    }
+
+    testOptions {
+        // The JVM tests run the real server under Node and, when configured, a real SSH server.
+        unitTests.all { it.systemProperty("vibecode.repo", rootProject.projectDir.absolutePath) }
     }
 }
 
@@ -106,6 +123,10 @@ dependencies {
     implementation(libs.androidx.biometric)
     // Biometric 1.1 brings Fragment 1.2 transitively; credential confirmation uses Activity Result APIs.
     implementation("androidx.fragment:fragment-ktx:1.8.5")
+    // SSH to the VPS: installing the server with the user's password, then the keystore-key tunnel. The maintained
+    // JSch fork, with Bouncy Castle for X25519 / Ed25519 / ML-KEM, which Android's own providers do not all offer.
+    implementation("com.github.mwiede:jsch:2.28.8")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.86")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")

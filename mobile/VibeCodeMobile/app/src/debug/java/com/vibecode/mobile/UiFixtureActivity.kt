@@ -11,7 +11,7 @@ import com.vibecode.mobile.data.*
 import com.vibecode.mobile.ui.*
 import org.json.JSONObject
 
-/** Debug-only native layout fixture. All callbacks change in-memory synthetic state, never a PC or pairing. */
+/** Debug-only layout fixture. Every callback changes in-memory synthetic state; nothing connects anywhere. */
 class UiFixtureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,95 +25,180 @@ class UiFixtureActivity : ComponentActivity() {
 }
 
 private val sampleChat = ChatSummary.from(JSONObject("""{
-    "id":"fixture-chat","title":"Review a long project conversation on a small phone",
-    "provider":"codex","providerLabel":"Codex","folder":"a-project-with-a-long-folder-name",
-    "cwd":"C:/Projects/sample-project","model":"Sample reasoning model","mode":"default",
-    "modeLabel":"Ask","working":true,"attention":true,"todosTotal":20,"todosDone":3,
-    "preview":"A synthetic conversation for native phone layout verification. No real project data."
+    "id":"fixture-chat","title":"Add rate limiting to the API and write tests",
+    "provider":"claude","providerLabel":"Claude","folder":"shop-api",
+    "cwd":"/home/vibecode/projects/shop-api","model":"Opus","mode":"auto",
+    "modeLabel":"Auto","working":true,"attention":false,"todosTotal":5,"todosDone":2,
+    "preview":"Adding a token bucket in middleware/rate-limit.ts and wiring it into the router."
 }"""))
 
+private val sampleProfile = ServerProfile("203.0.113.10", 22, "root", HostKeyPin("ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIA" + "x".repeat(40)),
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A".repeat(84), 47820, "dev-box", "vibecode", "1.0.0", 0)
+
+/** A swarm of three and a team of two, the way the PC reports agents it runs in a Bridge. */
+private fun teamAgents(): List<ChatSummary> {
+    val swarm = TeamInfo("swarm-1", "Agent swarm", true, 3)
+    val team = TeamInfo("team-1", "Agent team", false, 2)
+    fun agent(i: Int, t: TeamInfo, name: String, task: String, working: Boolean) = sampleChat.copy(
+        id = "agent-$i", title = task, team = t, agentName = name, agentRole = "Agent $i · Claude", taskTitle = task,
+        working = working, attention = false, pinned = false, todosTotal = 0,
+        preview = if (working) "Running the test suite against the new limiter…" else "Finished: 22/22 tests pass.")
+    return listOf(
+        agent(1, swarm, "Nova", "Redesign checkout", true), agent(2, swarm, "Pixel", "Checkout API", true),
+        agent(3, swarm, "Quill", "Checkout tests", false),
+        agent(4, team, "Zephyrine", "Phone pairs to desktop", true), agent(5, team, "Tamarind", "Bridge urgent messages", false),
+    )
+}
+
 private fun fixtureState(scenario: String): UiState {
-    val code = "val description = \"A deliberately long code line which must remain fully readable by horizontal scrolling on a narrow phone\""
-    val permission = Message("perm", name = "Edit", status = "pending", requestId = "permission", canAlways = true,
-        diff = listOf(DiffLine("del", code), DiffLine("add", code + " // changed")))
+    val edit = Message("tool", name = "Edit", status = "done", summary = "src/middleware/rate-limit.ts", added = 3, removed = 1,
+        diff = listOf(DiffLine("ctx", "export function limiter(opts: Options) {"), DiffLine("del", "  return next()"),
+            DiffLine("add", "  const bucket = buckets.get(key) ?? fresh(opts)"), DiffLine("add", "  if (!bucket.take()) return tooMany(res)"),
+            DiffLine("add", "  return next()")))
+    val permission = Message("perm", name = "Bash", status = "pending", requestId = "permission", summary = "Delete the build folder", text = "rm -rf build/")
     val question = Message("perm", status = "pending", requestId = "question", permKind = "question",
-        questions = listOf(BridgeQuestion("Which layout should this sample use?", false,
-            listOf("Portrait with larger text", "Landscape with a full-width composer"))))
+        questions = listOf(AgentQuestion("Which store should back the rate limiter?", false, listOf("In-memory (single server)", "Redis (shared)"),
+            listOf("Fastest, but limits reset when the server restarts", "Survives restarts and works across servers; needs Redis"))))
     val messages = when (scenario) {
-        "permission" -> listOf(permission)
+        "permission" -> listOf(Message("user", "Clean the build and rebuild.", ordinal = 0), permission)
         "question" -> listOf(question)
-        "plan" -> listOf(Message("perm", text = "Review the layout, keep all phone controls reachable, and verify scrolling.",
+        "plan" -> listOf(Message("perm", text = "## Plan\n1. Add a token-bucket limiter\n2. Configure per-route limits\n3. Tests for 429s",
             status = "pending", requestId = "plan", permKind = "plan"))
-        "queued" -> listOf(Message("queued", text = "A queued sample prompt that is safe to cancel or send in this fixture.", ordinal = 1))
+        "auth" -> listOf(Message("user", "say hi", ordinal = 0),
+            Message("banner", level = "auth", text = "Claude is not signed in on this server. Open Server › Claude account to sign in, then send your message again."))
         else -> listOf(
-            Message("user", "Please review this sample implementation.", ordinal = 0),
-            Message("tool", text = code, name = "Read", status = "complete", summary = "src/sample.kt"),
-            Message("assistant", "**Sample response**\n\nThis is synthetic text for testing reading, scrolling, and code selection.\n\n```kotlin\n$code\n```\n\nThe final line remains visible above the composer."),
+            Message("user", "Add rate limiting to the API and write tests.", ordinal = 0),
+            Message("thinking", "Looking at how routes are registered before choosing where the limiter goes."),
+            Message("tool", name = "Read", status = "done", summary = "src/router.ts", text = "import express from 'express'\n…"),
+            edit,
+            Message("assistant", "**Done.** The limiter allows 60 requests a minute per key.\n\n```ts\napp.use('/api', limiter({ perMinute: 60 }))\n```"),
+            Message("user", "use a sliding window instead", ordinal = 1, steered = true),
+            Message("pending", quiet = true),
         )
     }
     val sheet = when (scenario) { "controls" -> Sheet.Controls; "todos" -> Sheet.Todos; "files" -> Sheet.Files; "commands" -> Sheet.Commands; else -> Sheet.None }
+    // "pc-*" and "team" are an app built by the PC for itself: its AIs, logins and team switches come from the PC.
+    val pc = scenario.startsWith("pc-") || scenario == "team"
+    // The swarm of three as one conversation, in the order the PC's shared terminal shows it.
+    val teamRows = if (scenario != "team") null else mergeTeamTranscript(listOf(
+        "Nova" to listOf(Message("user", "Redesign the checkout page and make the tests pass.", ordinal = 0, seq = 1),
+            Message("assistant", "I'll take the layout and the payment form.", seq = 4),
+            Message("tool", name = "Edit", status = "done", summary = "src/checkout/Page.tsx", added = 42, removed = 17, seq = 7)),
+        "Pixel" to listOf(Message("assistant", "Taking the checkout API: totals, tax and the order endpoint.", seq = 5),
+            Message("tool", name = "Bash", status = "running", summary = "npm test -- checkout-api", seq = 8)),
+        "Quill" to listOf(Message("assistant", "I'll write the end-to-end checkout tests once the API settles.", seq = 6),
+            Message("tool", name = "Read", status = "done", summary = "tests/checkout.spec.ts", seq = 9),
+            Message("assistant", "**22/22 checkout tests pass** against Pixel's new endpoint.", seq = 10)),
+    ))
     return UiState(
-        screen = Screen.Chat(sampleChat.id), link = if (scenario.contains("offline")) Link.Offline else Link.Online,
-        openChat = sampleChat, chats = List(10) { sampleChat.copy(id = "chat-$it", title = "${it + 1}. ${sampleChat.title}") },
-        messages = messages, sheet = sheet,
-        detail = ChatDetail(mode = "default", modeLabel = "Ask", modelLabel = "Sample reasoning model", canFast = true, canFastNow = true,
-            todos = List(20) { TodoEntry(if (it < 3) "completed" else "pending", "Task ${it + 1}: inspect a long sample description and verify all controls remain readable.") },
-            files = List(20) { FileEntry("C:/Projects/a-long-project-name/src/feature/sample-file-$it.kt", "sample-file-$it.kt", 2) }),
-        options = ChatOptions(mode = "default", model = "model-0", canFast = true,
-            models = List(8) { ModelOption("model-$it", "Sample model ${it + 1}", "A long description for checking wrapped selection rows.", true) },
-            efforts = listOf(EffortOption(null, "Auto", "Use the model default", 0, 4), EffortOption("high", "High", "More time for difficult tasks", 3, 4)),
-            commands = List(18) { SlashCommand("command${it + 1}", "Synthetic command description for scroll testing.", "[optional sample argument]") }),
-        newChat = NewChatState(loading = false, cwd = "C:/Projects/sample-project", provider = "codex",
-            folders = FolderList(List(15) { Folder("C:/Projects/sample-project-$it", "Sample project ${it + 1}") })),
+        screen = if (scenario == "team") Screen.Team("swarm-1", "agent-1") else Screen.Chat(sampleChat.id), profile = sampleProfile,
+        desktopMode = pc,
+        link = if (scenario.contains("offline")) Link.Offline else Link.Online,
+        claudeReady = scenario != "chats-signin",
+        securityAlert = if (scenario == "alert") "The server's SSH identity changed (expected SHA256:abc…, got SHA256:xyz…)." else "",
+        openChat = if (scenario == "team") teamAgents().first() else sampleChat, steer = scenario == "steer",
+        chats = List(8) { sampleChat.copy(id = "chat-$it", title = listOf("Add rate limiting to the API", "Fix flaky checkout test", "Upgrade to Node 26", "Landing page copy")[it % 4],
+            working = it == 0, attention = it == 1, pinned = it == 2, todosTotal = if (it < 3) 5 else 0) }.take(3) + teamAgents(),
+        messages = teamRows ?: messages, sheet = sheet,
+        images = if (scenario == "steer") listOf(PendingImage(1, "image/jpeg", "", 1568, 1176, 212_000)) else emptyList(),
+        detail = ChatDetail(mode = "auto", modeLabel = "Auto", modelLabel = "Opus", canFast = true, canFastNow = true, tokensLabel = "48.2k in · 3.1k out", costLabel = "$0.214",
+            effort = "high", effortLabel = "High",
+            teamMode = scenario == "team" || scenario == "pc-chat", canTeam = pc, swarmMode = scenario == "team",
+            canSwarm = scenario == "team" || scenario == "pc-chat", swarmCount = 3,
+            todos = listOf(TodoEntry("completed", "Read the router"), TodoEntry("completed", "Add limiter middleware"), TodoEntry("in_progress", "Writing tests"),
+                TodoEntry("pending", "Document the limits"), TodoEntry("pending", "Run the suite")),
+            files = List(4) { FileEntry("/home/vibecode/projects/shop-api/src/file-$it.ts", "file-$it.ts", it + 1) }),
+        options = ChatOptions(mode = "auto", model = "opus", canFast = true,
+            models = listOf(ModelOption("default", "Default (recommended)", "Opus 5.5", true), ModelOption("opus", "Opus", "Opus 5.5 · complex coding", true),
+                ModelOption("sonnet", "Sonnet", "Sonnet 5.5 · everyday coding", false), ModelOption("haiku", "Haiku", "Haiku 5.5 · fastest", false)),
+            efforts = listOf(EffortOption(null, "Auto", "Let the model decide", 0, 5), EffortOption("low", "Low", "Quickest", 1, 5),
+                EffortOption("medium", "Medium", "Balanced", 2, 5), EffortOption("high", "High", "Thinks harder", 3, 5),
+                EffortOption("xhigh", "Extra high", "Hardest problems", 4, 5), EffortOption("max", "Max", "No limit", 5, 5)),
+            commands = listOf(SlashCommand("compact", "Compact the conversation", "[instructions]"), SlashCommand("review", "Review a pull request", ""))),
+        newChat = NewChatState(loading = false, cwd = "/home/vibecode/projects/shop-api",
+            provider = if (pc) "claude" else "", accountId = if (pc) "claude-work" else null,
+            folders = FolderList(listOf(Folder("/home/vibecode/projects/shop-api", "shop-api", true), Folder("/home/vibecode/projects/landing", "landing", false)),
+                root = "/home/vibecode/projects",
+                // The PC's AIs and logins, as its New chat panel lists them (sample names only).
+                providers = if (!pc) emptyList() else listOf(ProviderChoice("claude", "Claude Code", "2 accounts", true),
+                    ProviderChoice("codex", "OpenAI Codex", "1 account", true), ProviderChoice("glm", "GLM", "1 account", true)),
+                accounts = if (!pc) emptyList() else listOf(
+                    AccountChoice("claude", "claude-work", "Work", "Claude · Max", true, isDefault = true),
+                    AccountChoice("claude", "claude-home", "Personal", "Claude · Pro", true),
+                    AccountChoice("claude", "claude-gateway", "Other service", "Claude Code · API key", false),
+                    AccountChoice("codex", "codex-1", "Work", "ChatGPT Pro", true, isDefault = true)))),
+        server = ServerState(
+            info = ServerInfo(name = "dev-box", hostname = "dev-box", version = "1.0.0", node = "v26.13.0", distro = "Ubuntu 24.04 LTS", arch = "x64",
+                user = "vibecode", workspace = "/home/vibecode/projects", uptimeServer = 7200, uptimeHost = 864000, load = listOf(0.12, 0.2, 0.18),
+                memTotal = 4L shl 30, memFree = 3L shl 30, cpus = 2, diskFreeKb = 60_000_000, diskTotalKb = 80_000_000, devices = 1, chats = 4, running = 1,
+                claude = ClaudeStatus(true, "2.1.322", scenario != "server-signin", "claude.ai", "you@example.com"), systemd = true),
+            claude = ClaudeStatus(true, "2.1.322", scenario != "server-signin", if (scenario == "server-signin") "none" else "claude.ai", if (scenario == "server-signin") "" else "you@example.com"),
+            login = if (scenario == "server-login") LoginStart("x", "https://claude.com/cai/oauth/authorize?code=true") else null,
+            devices = listOf(DeviceInfo("a1", "Google Pixel 9", "2026-11-10T00:00:00Z", "2026-11-11T09:30:00Z", true))),
+        file = FileState(loading = false, content = FileContent("/home/vibecode/projects/shop-api/src/router.ts", "router.ts", 420, false, false,
+            "import express from 'express'\nimport { limiter } from './middleware/rate-limit'\n\nexport const app = express()\napp.use('/api', limiter({ perMinute: 60 }))\n")),
     )
+}
+
+private fun setupState(scenario: String) = when (scenario) {
+    "setup-hostkey" -> SetupState(step = SetupStep.HostKey, address = "203.0.113.10", user = "root",
+        hostKey = HostKeyPin("ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIOlXh3m0sFqW8a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4"))
+    "setup-installing" -> SetupState(step = SetupStep.Installing, address = "203.0.113.10", busy = true, rows = listOf(
+        SetupRow("connect", "Signing in to 203.0.113.10", RowState.Done), SetupRow("node", "Installing Node.js", RowState.Done),
+        SetupRow("claude", "Installing Claude Code", RowState.Running)), log = listOf("downloading node-v26.13.0-linux-x64.tar.gz", "installed Node v26.13.0"))
+    "setup-done" -> SetupState(step = SetupStep.Done, address = "203.0.113.10", rows = listOf(
+        SetupRow("connect", "Signing in to 203.0.113.10", RowState.Done), SetupRow("claude", "Installing Claude Code", RowState.Done),
+        SetupRow("verify", "Encrypted tunnel verified", RowState.Done)),
+        result = InstallResult(47820, "", "vibecode", "root", "1.0.0", "v26.13.0", "2.1.322", "systemd", "yes", "dev-box", "Ubuntu 24.04 LTS", true))
+    "setup-failed" -> SetupState(step = SetupStep.Failed, address = "203.0.113.10", error = "Claude Code could not be installed. Check that this server can reach claude.ai.",
+        rows = listOf(SetupRow("node", "Installing Node.js", RowState.Done), SetupRow("claude", "Installing Claude Code", RowState.Failed)))
+    else -> SetupState(address = "203.0.113.10", user = "root")
 }
 
 @Composable
 private fun Fixture(initial: String) {
     var screen by remember { mutableStateOf(initial) }
     var state by remember { mutableStateOf(fixtureState(initial)) }
-    var pair by remember { mutableStateOf(PairState(
-        step = when(initial) { "pair-confirm" -> PairStep.Confirm; "pair-code" -> PairStep.Code; else -> PairStep.Address },
-        address = "192.0.2.10:8765", pcName = "Sample PC", fingerprint = "a".repeat(64),
-        error = if (initial == "pair-error") "Could not reach the sample PC. Check the address and try again." else "",
-    )) }
-    BackHandler(enabled = state.sheet == Sheet.None && screen !in listOf("chats", "offline")) {
-        if (screen.startsWith("pair") && pair.step != PairStep.Address) pair = pair.copy(step = PairStep.Address)
-        else screen = "chats"
+    var setup by remember { mutableStateOf(setupState(initial)) }
+    val typed = remember { object { var text = "" } }
+    var pair by remember {
+        mutableStateOf(PairState(pcName = "DEV-PC", viaRelay = initial != "pair-lan", relayHost = "203.0.113.10", code = "482913",
+            waiting = initial != "pair-error",
+            error = if (initial == "pair-error") "This PC refused this phone; generate a new app on the PC" else ""))
     }
+    BackHandler(enabled = state.sheet == Sheet.None && screen != "chats") { screen = "chats" }
     val back = { screen = "chats" }
     when {
-        screen.startsWith("pair") -> PairScreen(pair, { pair = pair.copy(address = it) },
-            { pair = pair.copy(step = PairStep.Confirm) }, { pair = pair.copy(step = PairStep.Code) },
-            { pair = pair.copy(step = PairStep.Address) }, { pair = pair.copy(code = it.filter(Char::isDigit).take(6)) }, { screen = "chats" })
-        screen.startsWith("enrol") -> EnrollingScreen(UiState(boundTo = "Sample PC", enrolRound = 3,
-            enrolFatal = screen == "enrol-fatal", enrolBusy = screen == "enrol-busy",
-            enrolProgress = "Trying sample PC · next attempt in 3 seconds",
-            enrolError = "This synthetic PC is unavailable. Check the connection and try again."), { screen = "enrol-busy" })
+        screen == "unbuilt" -> UnbuiltScreen()
+        screen.startsWith("pair") -> PairScreen(pair) { pair = pair.copy(waiting = true, error = "") }
+        screen.startsWith("setup") -> SetupScreen(setup, { setup = it(setup) }, { setup = setupState("setup-hostkey") },
+            { setup = setupState("setup-installing") }, { setup = setupState("setup") }, back)
         screen.startsWith("lock") -> LockScreen({ screen = "chats" }, authenticationUnavailable = screen == "lock-unavailable")
-        screen == "chats" || screen == "offline" -> ChatListScreen(state,
-            { screen = "chat" }, { state = state.copy(link = Link.Online) }, { screen = "pair" }, { screen = "new" },
-            { picked -> state = state.copy(chats = state.chats.map { if (it.id == picked.id) it.copy(pinned = !it.pinned) else it }) },
-            { picked, title -> state = state.copy(chats = state.chats.map { if (it.id == picked.id) it.copy(title = title) else it }) },
-            { picked -> state = state.copy(chats = state.chats.filterNot { it.id == picked.id }) })
-        screen == "new" -> NewChatScreen(state.newChat,
-            { state = state.copy(newChat = state.newChat.copy(cwd = it)) },
-            { state = state.copy(newChat = state.newChat.copy(provider = it)) },
-            { state = state.copy(newChat = state.newChat.copy(title = it)) }, { screen = "chat" }, back)
+        screen.startsWith("server") -> ServerScreen(state.server, state.profile, KeySecurity(true, false, true), "1.0.0", ServerActions(
+            back, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}))
+        screen == "file" -> FileViewerScreen("src/router.ts", state.file, back)
+        screen == "new" || screen == "pc-new" -> NewChatScreen(state.newChat, NewChatActions({ state = state.copy(newChat = it(state.newChat)) }, { _, _ -> }, {}, { screen = "chat" }, back))
+        screen.startsWith("chats") || screen == "offline" || screen == "alert" -> ChatListScreen(state, ChatListActions(
+            { screen = "chat" }, {}, { screen = "server" }, {}, { screen = "new" }, {}, { _, _ -> }, {}, {}, {}, {},
+            onOpenTeam = { state = fixtureState("team"); screen = "team" }))
         else -> ChatScreen(state, ChatActions(
-            onBack = back, onDraftChanged = { state = state.copy(draft = it) },
-            onSend = { state = state.copy(messages = state.messages + Message("user", state.draft), draft = "") },
+            onBack = back, onDraftChanged = { typed.text = it },
+            onSend = { state = state.copy(messages = state.messages + Message("user", typed.text), draft = "", draftRev = state.draftRev + 1); typed.text = "" },
             onStop = { state = state.copy(openChat = sampleChat.copy(working = false)) },
             onPermission = { id, allow, _ -> state = state.copy(messages = state.messages.map { if (it.requestId == id) it.copy(status = if (allow) "allow" else "deny") else it }) },
-            onAnswer = { id, _ -> state = state.copy(messages = state.messages.map { if (it.requestId == id) it.copy(status = "answered") else it }) },
+            onAnswer = { id, _ -> state = state.copy(messages = state.messages.map { if (it.requestId == id) it.copy(status = "allow") else it }) },
             onPlan = { id, allow, _, _ -> state = state.copy(messages = state.messages.map { if (it.requestId == id) it.copy(status = if (allow) "allow" else "deny") else it }) },
             onSheet = { state = state.copy(sheet = it) }, onDismissSheet = { state = state.copy(sheet = Sheet.None) },
             onModel = { state = state.copy(options = state.options?.copy(model = it)) },
-            onEffort = { state = state.copy(options = state.options?.copy(effort = it)) },
+            onEffort = { value -> state = state.copy(options = state.options?.copy(effort = value), detail = state.detail.copy(effort = value,
+                effortLabel = state.options?.efforts?.firstOrNull { it.value == value }?.label.orEmpty())) },
             onMode = { state = state.copy(detail = state.detail.copy(mode = it), options = state.options?.copy(mode = it)) },
             onFast = { state = state.copy(detail = state.detail.copy(fast = it)) },
-            onSendQueued = { state = state.copy(messages = emptyList()) }, onCancelQueued = { state = state.copy(messages = emptyList()) },
-            onPin = {}, onClosePane = back,
+            onSendQueued = {}, onCancelQueued = {}, onPin = {}, onArchive = back, onDelete = back, onCompact = {}, onAttach = {},
+            onRemoveImage = { id -> state = state.copy(images = state.images.filterNot { it.id == id }) },
+            onSteer = { state = state.copy(steer = it) }, onOpenFile = { screen = "file" }, onSignIn = { screen = "server" },
+            onTeam = { on -> state = state.copy(detail = state.detail.copy(teamMode = on, swarmMode = state.detail.swarmMode && on, canSwarm = on)) },
+            onSwarm = { on -> state = state.copy(detail = state.detail.copy(swarmMode = on)) },
         ))
     }
 }

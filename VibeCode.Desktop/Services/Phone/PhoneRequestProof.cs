@@ -35,38 +35,62 @@ internal sealed class PhoneRequestProof
     }
 
     public bool Verify(string publicKey, string token, string method, string target, string body,
+        IReadOnlyDictionary<string, string> headers, DateTimeOffset now) =>
+        Check(publicKey, token, method, target, body, headers, now) == ProofResult.Valid;
+
+    /// <summary>
+    /// Same checks as <see cref="Verify"/>, but says which one failed, so the PC can answer the phone precisely
+    /// instead of guessing. Only <see cref="ProofResult.Valid"/> authenticates.
+    /// </summary>
+    public ProofResult Check(string publicKey, string token, string method, string target, string body,
         IReadOnlyDictionary<string, string> headers, DateTimeOffset now)
     {
-        if (!headers.TryGetValue("X-VibeCode-Epoch", out var epoch) || epoch != Epoch ||
-            !headers.TryGetValue("X-VibeCode-Time", out var timestamp) || timestamp.Length > 12 ||
-            !long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ||
-            seconds < now.ToUnixTimeSeconds() - ClockSkewSeconds || seconds > now.ToUnixTimeSeconds() + ClockSkewSeconds ||
-            !headers.TryGetValue("X-VibeCode-Nonce", out var nonce) || nonce.Length != 32 ||
+        if (!headers.TryGetValue("X-VibeCode-Epoch", out var epoch)) return ProofResult.Malformed;
+        if (epoch != Epoch) return ProofResult.StaleEpoch;
+        if (!headers.TryGetValue("X-VibeCode-Time", out var timestamp) || timestamp.Length > 12 ||
+            !long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+            return ProofResult.Malformed;
+        if (seconds < now.ToUnixTimeSeconds() - ClockSkewSeconds || seconds > now.ToUnixTimeSeconds() + ClockSkewSeconds)
+            return ProofResult.ClockSkew;
+        if (!headers.TryGetValue("X-VibeCode-Nonce", out var nonce) || nonce.Length != 32 ||
             !nonce.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ||
             !headers.TryGetValue("X-VibeCode-Signature", out var signature) || signature.Length is < 80 or > 128 ||
-            string.IsNullOrEmpty(publicKey)) return false;
+            string.IsNullOrEmpty(publicKey)) return ProofResult.Malformed;
 
         foreach (var expired in _nonces.Where(x => x.Value < now.ToUnixTimeSeconds()).Select(x => x.Key).ToArray())
             _nonces.Remove(expired);
         // Never evict live entries to make room: eviction would make a previously used signature valid again.
-        if (_nonces.ContainsKey(nonce) || _nonces.Count >= MaxNonces) return false;
+        // A full cache is answered like a replay: either way, only a freshly signed request can be accepted.
+        if (_nonces.ContainsKey(nonce) || _nonces.Count >= MaxNonces) return ProofResult.Replayed;
+
+        byte[] signatureBytes;
+        try { signatureBytes = Convert.FromBase64String(signature); }
+        catch (FormatException) { return ProofResult.Malformed; }
 
         try
         {
             var bytes = Convert.FromBase64String(publicKey);
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(bytes, out var read);
-            if (read != bytes.Length) return false;
+            if (read != bytes.Length) return ProofResult.WrongKey;
             var canonical = Canonical(Epoch, timestamp, nonce, method, target, body, token);
-            if (!key.VerifyData(Encoding.UTF8.GetBytes(canonical), Convert.FromBase64String(signature),
-                    HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)) return false;
+            if (!key.VerifyData(Encoding.UTF8.GetBytes(canonical), signatureBytes,
+                    HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)) return ProofResult.WrongKey;
             _nonces.Add(nonce, seconds + ClockSkewSeconds);
-            return true;
+            return ProofResult.Valid;
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
         {
-            return false;
+            return ProofResult.WrongKey;
         }
+    }
+
+    /// <summary>SHA-256 (hex) of a stored SPKI public key: lets a phone see whether the PC holds ITS key, without
+    /// the PC echoing the key itself. Empty for a key that is not valid base64.</summary>
+    public static string KeyFingerprint(string publicKey)
+    {
+        try { return Convert.ToHexString(SHA256.HashData(Convert.FromBase64String(publicKey))).ToLowerInvariant(); }
+        catch (FormatException) { return ""; }
     }
 
     internal static string Canonical(string epoch, string timestamp, string nonce, string method,
@@ -76,4 +100,20 @@ internal sealed class PhoneRequestProof
 
     private static string Hash(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+}
+
+/// <summary>Why a signed phone request was or was not accepted.</summary>
+internal enum ProofResult
+{
+    Valid,
+    /// <summary>A header is missing or not in the expected shape.</summary>
+    Malformed,
+    /// <summary>Signed for an earlier run of the PC: a fresh challenge from /api/ping fixes it.</summary>
+    StaleEpoch,
+    /// <summary>The phone's clock and the PC's are more than the allowed window apart.</summary>
+    ClockSkew,
+    /// <summary>This nonce was already used (or no more can be remembered right now).</summary>
+    Replayed,
+    /// <summary>Well formed and on time, but not signed by the key this phone was paired with.</summary>
+    WrongKey,
 }

@@ -11,7 +11,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 
-/** A failed, cancelled or unavailable authenticator must never unlock desktop control. */
+/** A failed, cancelled or unavailable authenticator must never unlock access to the server. */
 object AppLock {
     private const val COMBINED =
         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -49,7 +49,7 @@ object AppLock {
         runCatching {
             val info = BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Unlock VibeCode")
-                .setSubtitle("This phone can control your PC.")
+                .setSubtitle("This phone can run commands on your server.")
                 .setAllowedAuthenticators(allowed)
                 .apply { if (allowed == STRONG) setNegativeButtonText("Use screen lock") }
                 .build()
@@ -93,7 +93,7 @@ class CredentialFragment : Fragment() {
         if (launched) return
         launched = true
         val keyguard = requireContext().getSystemService(KeyguardManager::class.java)
-        val intent = keyguard?.createConfirmDeviceCredentialIntent("Unlock VibeCode", "Confirm your screen lock to control your PC.")
+        val intent = keyguard?.createConfirmDeviceCredentialIntent("Unlock VibeCode", "Confirm your screen lock to reach your server.")
         if (intent == null) { finish(false); return }
         runCatching { confirmation.launch(intent) }.onFailure { finish(false) }
     }

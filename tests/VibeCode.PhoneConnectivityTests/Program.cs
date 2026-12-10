@@ -172,19 +172,16 @@ internal static class Program
         // These are layout fixtures, not network evidence. The running presentation is selected without
         // opening a listener, so its address list and wrapping can be inspected in the same bounded batch.
         var running = typeof(PhoneBridgeService).GetProperty("Running")!;
-        var busy = typeof(PhoneBridgeWindow).GetField("_diagnosticsBusy", HiddenInstance)!;
+        // The local setup checks are gone with local phone access (phones come in only through the relay server), so
+        // there is nothing to wait for beyond one pass of the window's queued updates.
+        Check(typeof(PhoneBridgeWindow).GetField("_diagnosticsBusy", HiddenInstance) is null,
+            "the Phone window no longer runs local-network setup checks");
         foreach (var state in new[] { false, true })
         {
             running.SetValue(PhoneBridgeService.Instance, state);
-            var wait = Stopwatch.StartNew();
-            do
-            {
-                var frame = new DispatcherFrame();
-                window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
-                Dispatcher.PushFrame(frame);
-                Thread.Sleep(20);
-            } while ((bool)busy.GetValue(window)! && wait.Elapsed < TimeSpan.FromSeconds(15));
-            Check(!(bool)busy.GetValue(window)!, "setup diagnostics finish on the window dispatcher");
+            var frame = new DispatcherFrame();
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
             foreach (var width in new[] { 520, 600 })
             {
                 root.Measure(new Size(width, 690));
@@ -237,6 +234,10 @@ internal static class Program
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var publicKey = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
             var body = JsonSerializer.Serialize(new { secret, name = "Setup window fixture", devicePublicKey = publicKey });
+            // Generated apps wait for the PC's user to allow the phone ("Allow this phone?"), then claim on their next ask.
+            var asked = Post("/api/enroll", body);
+            Check(asked.StartsWith("HTTP/1.1 202 ") && bridge.ApproveEnrolment(enrollmentId),
+                "enrollment waits for the PC's user, who allows the phone");
             var reply = Post("/api/enroll", body);
             Check(reply.StartsWith("HTTP/1.1 200 "), "enrollment returns success while the setup window is open");
             using var payload = JsonDocument.Parse(reply[(reply.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4)..]);
@@ -328,11 +329,8 @@ internal static class Program
         await tcp.ConnectAsync(IPAddress.Loopback, port, cancel);
         using var tls = new SslStream(tcp.GetStream(), false, (_, cert, _, _) => cert is not null &&
             Convert.ToHexString(SHA256.HashData(cert.GetRawCertData())) == pin);
-        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-        {
-            TargetHost = "localhost",
-            EnabledSslProtocols = SslProtocols.Tls12
-        }, cancel);
+        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "localhost",
+            EnabledSslProtocols = SslProtocols.Tls12 }, cancel);
         using var key = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         var clientPublic = key.ExportSubjectPublicKeyInfo();
         await tls.WriteAsync(PhoneAesChannel.Magic, cancel);

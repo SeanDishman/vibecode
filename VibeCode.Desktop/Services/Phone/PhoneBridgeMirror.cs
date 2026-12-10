@@ -7,6 +7,9 @@ using VibeCode.UI;
 
 namespace VibeCode.Services;
 
+/// <summary>A Bridge or agent team as the phone groups it: one id per roster, its kind, and how many agents.</summary>
+public sealed record PhoneTeam(string Id, string Label, bool Swarm, int Size);
+
 /// <summary>
 /// A thread-safe, UI-free copy of what the desktop is showing, kept for the phone to read.
 ///
@@ -198,12 +201,14 @@ public sealed class PhoneBridgeMirror
         var live = new HashSet<string>(StringComparer.Ordinal);
         var summaries = new Dictionary<string, string>(StringComparer.Ordinal);
         var first = true;
+        // Agent teams and Bridges keep their agents outside the sidebar list; the phone shows them too, grouped.
+        var teams = _vm.PhoneTeams();
 
-        foreach (var chat in _vm.Chats.ToList())
+        foreach (var chat in _vm.PhoneChats().ToList())
         {
             var id = chat.BridgeId;
             live.Add(id);
-            var summary = SummaryJson(chat);
+            var summary = SummaryJson(chat, teams.GetValueOrDefault(chat));
             summaries[id] = summary;
             if (!first) listBuilder.Append(',');
             first = false;
@@ -224,7 +229,7 @@ public sealed class PhoneBridgeMirror
                 _chats.Remove(gone);
         }
 
-        foreach (var chat in _vm.Chats.ToList())
+        foreach (var chat in _vm.PhoneChats().ToList())
         {
             var id = chat.BridgeId;
             var wanted = watched.Contains(id);
@@ -296,7 +301,7 @@ public sealed class PhoneBridgeMirror
 
     // ---------------- serialisation ----------------
 
-    private static string SummaryJson(ChatViewModel chat)
+    private static string SummaryJson(ChatViewModel chat, PhoneTeam? team = null)
     {
         var attention = false;
         foreach (var item in chat.Items)
@@ -343,6 +348,13 @@ public sealed class PhoneBridgeMirror
             ["todosDone"] = todosDone,
             ["todosTotal"] = chat.Todos.Count,
         };
+        if (team is not null)
+        {
+            o["team"] = new JsonObject { ["id"] = team.Id, ["label"] = team.Label, ["swarm"] = team.Swarm, ["size"] = team.Size };
+            o["agentName"] = chat.AgentTeamName.Length > 0 ? chat.AgentTeamName : chat.BridgeTerminalIdentity;
+            o["agentRole"] = chat.AgentTeamRole;
+            o["taskTitle"] = chat.BridgeHeaderTaskTitle;
+        }
         return o.ToJsonString();
     }
 
@@ -392,6 +404,9 @@ public sealed class PhoneBridgeMirror
             ["costLabel"] = chat.CostText,
             ["canInterrupt"] = chat.CanInterrupt,
             ["canSendQueuedNow"] = chat.CanSendQueuedNow,
+            // The composer controls available on this desktop.
+            ["teamMode"] = chat.AgentTeamMode,
+            ["canTeam"] = chat.ShowAgentTeamToggle,
         }.ToJsonString();
     }
 
@@ -424,21 +439,55 @@ public sealed class PhoneBridgeMirror
         }
 
         var result = new List<string>(source.Count - start);
+        // Only the desktop folds these rows. Give the phone each original row's order, including
+        // when two team members' calls interleave inside one member's desktop dropdown.
         for (var i = start; i < source.Count; i++)
         {
-            var ordinal = source[i] switch
+            if (source[i] is CompactToolGroupItem group)
+            {
+                foreach (var row in group.Tools) AddRow(row);
+            }
+            else AddRow(source[i]);
+        }
+        return result;
+
+        void AddRow(ItemVm item)
+        {
+            var ordinal = item switch
             {
                 UserItem => userOrdinal++,
                 QueuedItem => queuedOrdinal++,
                 _ => -1,
             };
-            foreach (var json in Serialize(source[i], ordinal))
-                result.Add(json);
+            foreach (var json in Serialize(item, ordinal))
+                result.Add(WithOrder(json, item));
         }
-        return result;
     }
 
-    /// <summary>One transcript row becomes zero, one, or (for a compacted tool group) several wire items.</summary>
+    /// <summary>
+    /// Every row carries where it falls among ALL chats' rows, so the phone can show an agent team or swarm as one
+    /// conversation, the way the desktop's shared terminal does: <c>seq</c> is the desktop's arrival order across chats,
+    /// and <c>at</c> (milliseconds) is when a row loaded from saved history was first written, which the shared
+    /// terminal orders those rows by. Spliced in rather than added to each row type, so no row can be missed.
+    /// </summary>
+    internal static string WithOrder(string json, ItemVm item)
+    {
+        if (json.Length < 2 || json[^1] != '}') return json;
+        var at = item.HistoryTime is { } written ? $",\"at\":{written.ToUnixTimeMilliseconds()}" : "";
+        return json[..^1] + $",\"seq\":{item.DisplaySequence}{at}}}";
+    }
+
+    /// <summary>A reply's text as the phone shows it: a visualization reference becomes a line naming it, since the
+    /// phone cannot open the HTML on the PC and the reference itself is private-use delimiters around JSON.</summary>
+    private static string PhoneReplyText(TextItem reply)
+    {
+        var text = VisualizationContent.Extract(reply.Text, out var visualizations);
+        return visualizations.Count == 0
+            ? reply.Text
+            : text + string.Concat(visualizations.Select(v => $"\n\nVisualization: {v.Title} (open it in VibeCode on the PC)"));
+    }
+
+    /// <summary>Serialize a single transcript row for the phone.</summary>
     private static IEnumerable<string> Serialize(ItemVm item, int ordinal)
     {
         switch (item)
@@ -458,7 +507,7 @@ public sealed class PhoneBridgeMirror
                 yield return new JsonObject
                 {
                     ["k"] = "assistant",
-                    ["t"] = Cap(t.Text, TextCap),
+                    ["t"] = Cap(PhoneReplyText(t), TextCap),
                     ["live"] = t.Streaming,
                 }.ToJsonString();
                 break;
@@ -479,18 +528,10 @@ public sealed class PhoneBridgeMirror
             case SubagentItem agent:
                 yield return new JsonObject
                 {
-                    ["k"] = "tool",
-                    ["n"] = agent.Label,
-                    ["st"] = agent.VisualStatus,
-                    ["sum"] = Cap(agent.Task, 400),
-                    ["t"] = agent.Activity,
-                    ["err"] = agent.Status == "errored",
-                    ["agent"] = true,
+                    ["k"] = "tool", ["n"] = agent.Label, ["st"] = agent.VisualStatus,
+                    ["sum"] = Cap(agent.Task, 400), ["t"] = agent.Activity,
+                    ["err"] = agent.Status == "errored", ["agent"] = true,
                 }.ToJsonString();
-                break;
-
-            case CompactToolGroupItem group:
-                foreach (var child in group.Tools.ToList()) yield return ToolJson(child);
                 break;
 
             case PermItem perm:
@@ -566,13 +607,21 @@ public sealed class PhoneBridgeMirror
             var questions = new JsonArray();
             foreach (var q in perm.Questions)
             {
+                // Descriptions travel as a parallel array, blank where an option has none, so the phone shows the same
+                // explanation under each choice that the desktop does.
                 var options = new JsonArray();
-                foreach (var opt in q.Options) options.Add(opt.Label);
+                var descs = new JsonArray();
+                foreach (var opt in q.Options)
+                {
+                    options.Add(opt.Label);
+                    descs.Add(opt.Description ?? "");
+                }
                 questions.Add(new JsonObject
                 {
                     ["q"] = q.Question,
                     ["multi"] = q.MultiSelect,
                     ["options"] = options,
+                    ["descs"] = descs,
                 });
             }
             o["questions"] = questions;

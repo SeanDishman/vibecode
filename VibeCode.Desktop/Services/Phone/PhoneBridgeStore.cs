@@ -24,6 +24,11 @@ public sealed class PhoneDevice
     public DateTimeOffset LastSeen { get; set; }
     /// <summary>Last address this device was seen from. Display only - never used to authorise anything.</summary>
     public string LastAddress { get; set; } = "";
+    /// <summary>The generated app this phone runs: the enrolment it was built from, whose slot an update has to carry
+    /// (<see cref="PhoneBridgeStore.LoadAppConfig"/>). Empty for a phone paired by hand.</summary>
+    public string AppId { get; set; } = "";
+    /// <summary>The phone app build this phone last reported when it checked for an update. Display only.</summary>
+    public string AppBuild { get; set; } = "";
 }
 
 /// <summary>
@@ -56,7 +61,44 @@ public sealed class PhoneEnrolment
     /// is how the desktop knows to say so instead of leaving the user to guess.</summary>
     public string Fingerprint { get; set; } = "";
 
-    public bool Pending => UsedAt is null && ExpiresAt > DateTimeOffset.UtcNow;
+    /// <summary>True for apps that pair only once this PC allows them. Nothing is typed on the phone: the first time the
+    /// app opens it asks, this PC shows "allow this phone?" with a six-digit code, and the phone shows the same code.
+    /// False for apps built before that, which still enrol on their secret alone.</summary>
+    public bool Approval { get; set; }
+    /// <summary>The first phone that asked to use this app: its normalised public key, the name it gave, the code
+    /// worked out from its key, and when. Recorded once; another phone holding a copy of the file is turned away.</summary>
+    public string RequestKey { get; set; } = "";
+    public string RequestName { get; set; } = "";
+    public string RequestCode { get; set; } = "";
+    public DateTimeOffset? RequestedAt { get; set; }
+    /// <summary>The user allowed <see cref="RequestKey"/> on this PC; that phone collects its credential on its next check.</summary>
+    public bool Approved { get; set; }
+    /// <summary>The user refused the phone that asked. A refused app is spent for good.</summary>
+    public bool Refused { get; set; }
+    /// <summary>Comment tag of this app's SSH key on the relay server, so cancelling the app or revoking its phone
+    /// also takes away its way through the relay. Empty when the app was built without a relay.</summary>
+    public string RelayKeyTag { get; set; } = "";
+    /// <summary>The user cleared this claimed app from the phone window. Its record stays, because revoking its phone
+    /// later still needs <see cref="RelayKeyTag"/> to take the phone's key off the relay server.</summary>
+    public bool Dismissed { get; set; }
+
+    public bool Pending => UsedAt is null && ExpiresAt > DateTimeOffset.UtcNow && !Refused;
+
+    /// <summary>A phone has asked to use this app and the PC has not answered yet.</summary>
+    [JsonIgnore]
+    public bool AwaitingApproval => Pending && Approval && RequestKey.Length > 0 && !Approved;
+
+    /// <summary>
+    /// Six digits each side works out on its own: an HMAC of the phone's public key under this app's secret. The phone
+    /// shows it from its own key and the PC from the key that asked, so the two match only when the phone in your hand
+    /// is the one asking. A copy of the file opened on someone else's phone shows a different code.
+    /// </summary>
+    public static string ComparisonCode(string secret, string devicePublicKey)
+    {
+        var mac = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(devicePublicKey));
+        var value = ((uint)mac[0] << 24 | (uint)mac[1] << 16 | (uint)mac[2] << 8 | mac[3]) % 1_000_000;
+        return value.ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+    }
 }
 
 /// <summary>
@@ -274,6 +316,98 @@ public static class PhoneBridgeStore
         {
             try { if (File.Exists(CertPath)) File.Delete(CertPath); }
             catch (Exception ex) { CrashLog.Note("PhoneBridge", $"identity reset failed - {ex.Message}"); }
+        }
+    }
+
+    // ---------------- generated-app slots, for updates ----------------
+
+    /// <summary>Where each generated app's enrolment slot is kept. The app reads its slot at every start - this PC's
+    /// fingerprint, the relay server and the app's own key for it - so an update for a phone has to carry the very same
+    /// slot, and the APK it came in may have been deleted long ago. Sealed to this Windows user with DPAPI, like the
+    /// bridge identity: the slot holds the app's relay key.</summary>
+    private static string AppConfigDir => Path.Combine(Dir, "app-config");
+    /// <summary>Update APKs built from those slots, one per phone app, replaced when the template changes.</summary>
+    public static string UpdateDir => Path.Combine(Dir, "updates");
+
+    private static string? AppConfigPath(string appId) =>
+        appId.Length is > 0 and <= 64 && appId.All(char.IsAsciiLetterOrDigit) ? Path.Combine(AppConfigDir, appId + ".bin") : null;
+
+    public static bool SaveAppConfig(string appId, string slot)
+    {
+        if (AppConfigPath(appId) is not { } path) return false;
+        lock (Gate)
+        {
+            var plain = Encoding.UTF8.GetBytes(slot);
+            try
+            {
+                Directory.CreateDirectory(AppConfigDir);
+                var sealedBytes = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+                File.WriteAllBytes(path + ".tmp", sealedBytes);
+                File.Move(path + ".tmp", path, overwrite: true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Note("PhoneBridge", $"app slot save failed - {ex.Message}");
+                return false;
+            }
+            finally { Array.Clear(plain); }
+        }
+    }
+
+    /// <summary>The slot a generated app was built with, or null for an app built before slots were kept.</summary>
+    public static string? LoadAppConfig(string appId)
+    {
+        if (AppConfigPath(appId) is not { } path) return null;
+        lock (Gate)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+                try { return Encoding.UTF8.GetString(plain); }
+                finally { Array.Clear(plain); }
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Note("PhoneBridge", $"app slot load failed - {ex.Message}");
+                return null;
+            }
+        }
+    }
+
+    /// <summary>Forgets an app's slot and its update APKs: its phone was revoked, or the app was cancelled unclaimed.</summary>
+    public static void DeleteAppConfig(string appId)
+    {
+        if (AppConfigPath(appId) is not { } path) return;
+        lock (Gate)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                if (Directory.Exists(UpdateDir))
+                    foreach (var update in Directory.GetFiles(UpdateDir, appId + "-*.apk")) File.Delete(update);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                CrashLog.Note("PhoneBridge", $"app slot delete failed - {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Every slot and update APK. After a reset no app built against the old identity can connect again.</summary>
+    public static void DeleteAllAppConfigs()
+    {
+        lock (Gate)
+        {
+            foreach (var dir in new[] { AppConfigDir, UpdateDir })
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    CrashLog.Note("PhoneBridge", $"app slot reset failed - {ex.Message}");
+                }
+            }
         }
     }
 
