@@ -445,7 +445,7 @@ public sealed class PhoneBridgeMirror
         {
             if (source[i] is CompactToolGroupItem group)
             {
-                foreach (var row in group.Tools) AddRow(row);
+                foreach (var row in group.Rows) AddRow(row);
             }
             else AddRow(source[i]);
         }

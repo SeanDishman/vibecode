@@ -116,7 +116,8 @@ public sealed partial class MainViewModel : Observable
     private bool ChatVisibleInSidebar(object item)
     {
         if (item is not ChatViewModel chat) return false;
-        return !AppSettings.Current.IsolateChatsByAccount || ChatMatchesActiveAccount(chat);
+        return IsChatVisibleInAnonMode(chat)
+            && (!AppSettings.Current.IsolateChatsByAccount || ChatMatchesActiveAccount(chat));
     }
 
     public void RefreshChatAccountFilter()
@@ -146,7 +147,7 @@ public sealed partial class MainViewModel : Observable
     public ChatViewModel? ActiveChat
     {
         get => _activeChat;
-        set { if (Set(ref _activeChat, value)) { WakeOrReveal(value); Raise(nameof(ShowHome)); Raise(nameof(PanelChat)); RequestSave(); } }
+        set { if (!IsChatVisibleInAnonMode(value)) return; if (Set(ref _activeChat, value)) { WakeOrReveal(value); Raise(nameof(ShowHome)); Raise(nameof(PanelChat)); RequestSave(); } }
     }
     public bool ShowHome => _activeChat is null;
 
@@ -157,7 +158,7 @@ public sealed partial class MainViewModel : Observable
         get => _secondaryActiveChat;
         set
         {
-            if (!Set(ref _secondaryActiveChat, value)) return;
+            if (!IsChatVisibleInAnonMode(value) || !Set(ref _secondaryActiveChat, value)) return;
             if (AppSettings.Current.DualMonitorDoubleSessions) WakeOrReveal(value);   // only a shown second shell needs it running
             Raise(nameof(SecondaryShowHome));
             RequestSave();
@@ -171,6 +172,7 @@ public sealed partial class MainViewModel : Observable
         get => _secondaryShowBridge;
         set
         {
+            if (value && !IsChatVisibleInAnonMode(SecondaryBridgePanes.FirstOrDefault())) return;
             if (!Set(ref _secondaryShowBridge, value)) return;
             Raise(nameof(SecondaryShowHome));
             RequestSave();
@@ -191,9 +193,9 @@ public sealed partial class MainViewModel : Observable
 
     /// <summary>Path to prefill in the new-chat folder box: last used project if it still exists, else the user profile.</summary>
     public string PreferredNewChatCwd =>
-        AppSettings.Current.MostRecentExistingDirectory() is { } recent ? recent : DefaultCwd;
+        IsAnonMode ? NoDirectoryWorkspace.Folder : AppSettings.Current.MostRecentExistingDirectory() is { } recent ? recent : DefaultCwd;
 
-    public int HiddenCount => AppSettings.Current.HiddenProjects.Count;
+    public int HiddenCount => IsAnonMode ? 0 : AppSettings.Current.HiddenProjects.Count;
 
 
     public ObservableCollection<AccountInfo> Accounts { get; } = new();
@@ -666,6 +668,7 @@ public sealed partial class MainViewModel : Observable
     /// the same project and need one-click access to that path.</summary>
     private void RefreshRecentProjects()
     {
+        if (IsAnonMode) { RecentProjects.Clear(); return; }
         var settings = AppSettings.Current;
         bool Hidden(string path) => settings.HiddenProjects.Any(hidden => RecentDirectoryHistory.PathsEqual(hidden, path));
         var remembered = (settings.RecentDirectories ?? new List<RecentDirectoryState>())
@@ -923,7 +926,7 @@ public sealed partial class MainViewModel : Observable
             {
                 RefreshBridgeWorkingCue(activeBridge.Panes);
             }
-            else if (e.PropertyName is nameof(ChatViewModel.Draft) or nameof(ChatViewModel.Title)
+            else if (e.PropertyName is nameof(ChatViewModel.Draft) or nameof(ChatViewModel.Notes) or nameof(ChatViewModel.Title)
                      or nameof(ChatViewModel.Mode) or nameof(ChatViewModel.Model) or nameof(ChatViewModel.Effort)
                      or nameof(ChatViewModel.BridgeWorkerConfiguration) or nameof(ChatViewModel.Goal))
             {
@@ -975,7 +978,7 @@ public sealed partial class MainViewModel : Observable
             // Also keep a chat that has an unsent draft but no id yet: a first prompt typed into a brand-new chat has
             // no session_id until a turn runs, and dropping it here is exactly how an unsent draft "just disappears"
             // after a restart. Pins and locks independently keep an untouched chat: unlocking must not discard a pin.
-            .Where(c => c.SessionId is not null || !string.IsNullOrWhiteSpace(c.Draft) || c.Goal is not null || c.IsLocked || c.Pinned)
+            .Where(c => c.SessionId is not null || !string.IsNullOrWhiteSpace(c.Draft) || c.Goal is not null || c.IsLocked || c.Pinned || c.HasNotes)
             .Select(c => new OpenChatState
             {
                 Cwd = c.Cwd,
@@ -991,6 +994,7 @@ public sealed partial class MainViewModel : Observable
                 FastMode = c.IsClaude || c.IsCodex ? c.FastMode : null,
                 UltrafastMode = c.UltrafastMode,
                 Draft = NullIfEmpty(c.Draft),
+                Notes = c.SessionId is null ? NullIfEmpty(c.Notes) : null,
                 Goal = c.Goal,
                 ExcludeFromMemory = c.ExcludeFromMemory,
                 AgentTeamMode = c.AgentTeamMode,
@@ -1106,7 +1110,7 @@ public sealed partial class MainViewModel : Observable
         // Restore chats that either have a resumable id OR carry an unsent draft (a never-sent first prompt): the
         // latter has no SessionId, so gating restore on the id alone silently threw the draft away on every launch.
         var saved = AppSettings.Current.OpenChats
-            .Where(o => o.SessionId is not null || !string.IsNullOrWhiteSpace(o.Draft) || o.Metadata?.IsLocked == true || o.Pinned)
+            .Where(o => o.SessionId is not null || !string.IsNullOrWhiteSpace(o.Draft) || o.Metadata?.IsLocked == true || o.Pinned || !string.IsNullOrWhiteSpace(o.Notes))
             .Where(o => o.SessionId is null || !AppSettings.Current.DeletedSessions.Contains(o.SessionId))
             .ToList();
         ChatViewModel? active = null;
@@ -1122,6 +1126,7 @@ public sealed partial class MainViewModel : Observable
                 var cwd = NoDirectoryWorkspace.DirectoryExists(oc.Cwd) ? oc.Cwd : DefaultCwd;
                 var chat = new ChatViewModel(cwd, oc.SessionId, fork: false, title: oc.Title, accountId: oc.AccountId, provider: oc.Provider)
                 { Pinned = oc.Pinned, Draft = oc.Draft ?? "", ExcludeFromMemory = oc.ExcludeFromMemory };
+                if (oc.SessionId is null && !string.IsNullOrEmpty(oc.Notes)) chat.Notes = oc.Notes;
                 if (oc.SessionId is null || !AppSettings.Current.ChatMetadata.ContainsKey(ChatMetadata.Key(chat.Provider, oc.SessionId)))
                     chat.RestoreChatMetadata(oc.Metadata);
                 chat.RestoreGoal(oc.Goal);
@@ -1392,8 +1397,14 @@ public sealed partial class MainViewModel : Observable
             settings.OwnedSessions.Remove(id);
         }
         CloseChat(chat);          // closes the provider session, drops the row, and persists
+        chat.ForgetNotes();
         LoadProjects();           // the browser is a background scan; re-run it so the row disappears there too
     }
+
+    /// <summary>Whose Notes a chat's menus open: one notepad per sidebar chat. A Bridge or agent team is one chat in the
+    /// sidebar, its host, so every agent in it shares the host's notes.</summary>
+    public ChatViewModel NotesOwner(ChatViewModel chat) =>
+        TryGetLiveBridge(chat, out var bridge) && bridge.Panes.FirstOrDefault() is { } host ? host : chat;
 
     // ================= Bridge: multiple coding agents/providers on one project =================
 
@@ -1903,7 +1914,7 @@ public sealed partial class MainViewModel : Observable
     public bool ShowBridge
     {
         get => _showBridge;
-        set { if (Set(ref _showBridge, value)) { Raise(nameof(PanelChat)); RequestSave(); } }
+        set { if (value && !IsChatVisibleInAnonMode(BridgePanes.FirstOrDefault())) return; if (Set(ref _showBridge, value)) { Raise(nameof(PanelChat)); RequestSave(); } }
     }
 
     // Live-process idle auto-close: a backgrounded bridge disposes its processes after this long with no activity
@@ -2000,7 +2011,7 @@ public sealed partial class MainViewModel : Observable
     {
         if (SecondaryActiveChat is null || !Chats.Contains(SecondaryActiveChat))
         {
-            SecondaryActiveChat = preferBridge && BridgePanes.FirstOrDefault() is { } host
+            SecondaryActiveChat = preferBridge && BridgePanes.FirstOrDefault() is { } host && IsChatVisibleInAnonMode(host)
                 ? host
                 : Chats.FirstOrDefault(chat => !ReferenceEquals(chat, ActiveChat)) ?? ActiveChat;
         }
@@ -2022,6 +2033,7 @@ public sealed partial class MainViewModel : Observable
     /// <summary>Navigate only the second full shell. Live Bridge panes remain shared across both windows.</summary>
     public void OpenSecondaryChat(ChatViewModel chat)
     {
+        if (!IsChatVisibleInAnonMode(chat)) return;
         if (!Chats.Contains(chat)) return;
         SecondaryActiveChat = chat;
         if (IsBridge && ReferenceEquals(chat, BridgePanes.FirstOrDefault()))
@@ -2044,6 +2056,7 @@ public sealed partial class MainViewModel : Observable
     /// opening anything else hides the overlay (bridge keeps running in the background).</summary>
     public void OpenChat(ChatViewModel chat)
     {
+        if (!IsChatVisibleInAnonMode(chat)) return;
         if (IsBridge && ReferenceEquals(chat, BridgePanes[0]))
         {
             NoteBridgeActivity();
@@ -2509,16 +2522,7 @@ public sealed partial class MainViewModel : Observable
         var body = (message ?? string.Empty).Trim();
         var panes = PanesFor(target);
         if (body.Length == 0 || panes.Count == 0) return 0;
-        var wire = "📢 ANNOUNCEMENT (broadcast to every agent on this bridge):\n\n" + body +
-                   "\n\n— Note this, then carry on with your work.";
-        var reached = 0;
-        foreach (var pane in panes.ToList())
-        {
-            if (pane.CanInterrupt) pane.Interrupt();   // stop the current turn so the notice lands now
-            // Idle → sends now; busy → queues, auto-flushes post-interrupt. An agent still starting (a resumed or forked
-            // teammate replaying its history) has no session yet, so Send refuses it: it takes the notice as its first turn.
-            if (pane.Send(wire) || pane.SendAgentTeamPrompt(wire, null)) reached++;
-        }
+        var reached = DeliverAnnouncement(panes, AnnouncePolicy.Wire(AnnouncePolicy.Audience.Bridge, body)).Count;
         if (reached > 0) NoteBridgeActivity(target);
         return reached;
     }
@@ -2986,6 +2990,12 @@ public sealed partial class MainViewModel : Observable
 
     public void RefreshResumableBridges()
     {
+        if (IsAnonMode)
+        {
+            ResumableBridges.Clear();
+            Raise(nameof(HasResumableBridges));
+            return;
+        }
         var liveHosts = LiveBridges()
             .Select(bridge => bridge.Panes.FirstOrDefault())
             .Where(host => host is not null)
@@ -3008,6 +3018,7 @@ public sealed partial class MainViewModel : Observable
     /// <summary>Put a dormant bridge back on screen: re-open (or rebuild) its host chat, then resume every peer.</summary>
     public bool ResumeSavedBridge(SavedBridgeVm entry, bool activatePrimary = true)
     {
+        if (IsAnonMode) return false;
         var saved = entry.State;
         var host = Chats.FirstOrDefault(c =>
             string.Equals(c.SessionId, saved.HostSessionId, StringComparison.OrdinalIgnoreCase)

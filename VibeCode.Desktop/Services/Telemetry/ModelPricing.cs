@@ -15,8 +15,8 @@ public static class ModelPricing
     public const double CacheWriteMultiplier = 1.25;
     public const double CacheReadMultiplier = 0.10;
 
-    /// <summary>Cache-read rate for the 5.1 frontier pair: $0.25 per Mtok against a $10 input, i.e. 0.025x rather
-    /// than the usual 0.10x. Opus 5.5 has its own 0.05x rate.
+    /// <summary>Cache-read rate for Fable/Mythos 5.1 and 5.2: 0.025x input ($0.25/MTok on the $10 pair,
+    /// $0.20/MTok on the $8 pair) rather than the usual 0.10x. Opus 5.5 has its own 0.05x rate.
     /// https://platform.claude.com/docs/en/about-claude/pricing</summary>
     public const double CheapCacheReadMultiplier = 0.025;
 
@@ -26,7 +26,9 @@ public static class ModelPricing
         ["claude-fable-5"] = new(10.00, 50.00),
         ["claude-mythos-5"] = new(10.00, 50.00),
         // 5.1 (2026-09): same $10/$50 base as 5, but a quarter the cache-read rate - see CheapCacheReadMultiplier.
+        ["claude-fable-5-2"]  = new(8.00, 40.00),
         ["claude-fable-5-1"] = new(10.00, 50.00),
+        ["claude-mythos-5-2"] = new(8.00, 40.00),
         ["claude-mythos-5-1"] = new(10.00, 50.00),
         // Current Claude lineup: https://platform.claude.com/docs/en/about-claude/pricing
         ["claude-opus-5-5"] = new(4.00, 20.00),
@@ -44,13 +46,15 @@ public static class ModelPricing
         ["claude-sonnet-4-5"] = new(3.00, 15.00),
         ["claude-haiku-4-5"] = new(1.00, 5.00),
 
-        // OpenAI standard short-context rates, updated 2026-10-29. Cache-write is 1.25x input.
-        // GPT-6.1 Sol's and Terra's cache reads are 0.05x input; the other listed OpenAI models use 0.10x.
+        // OpenAI standard short-context rates, updated 2026-11-17. Cache-write is 1.25x input.
+        // GPT-6.2 Astra/Sol and GPT-6.1 Sol/Terra cache reads are 0.05x input; the others use 0.10x.
         // https://developers.openai.com/api/docs/pricing
         // GPT-5.6 Sol's $4/$20 is the promotional rate OpenAI says runs at least through 2026-11-21.
         // TurnCost applies the long-context rate only when an individual request's size is known.
         // A whole agentic turn's token total must never be mistaken for one request's context.
+        ["gpt-6.2-astra"]      = new(8.00, 40.00),
         ["gpt-6-astra"] = new(10.00, 50.00),
+        ["gpt-6.2-sol"]        = new(2.00, 10.00),
         ["gpt-6.1-sol"] = new(2.00, 10.00),
         ["gpt-6-sol"] = new(2.00, 10.00),
         ["gpt-6-luna"] = new(0.10, 0.50),
@@ -88,6 +92,19 @@ public static class ModelPricing
     /// page uses it to mark an estimate it can't stand behind instead of quoting a confident number.</summary>
     public static bool IsPriced(string? modelId) => Table.ContainsKey(Strip(modelId));
 
+    /// <summary>A model's list price written the way Claude Code's own model menu writes it, "$8/$40 per Mtok" (input /
+    /// output USD per million tokens), or null for a model this table does not price.</summary>
+    public static string? PriceNote(string? modelId)
+    {
+        if (!IsPriced(modelId)) return null;
+        var p = For(modelId);
+        return $"{Dollars(p.InputPerMTok)}/{Dollars(p.OutputPerMTok)} per Mtok";
+    }
+
+    // Whole dollars bare and anything else to the cent ("$8", "$0.10"), as Claude Code formats them.
+    private static string Dollars(double usd) =>
+        "$" + usd.ToString(usd == Math.Floor(usd) ? "0" : "0.00", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>The id usage history is keyed by: variant tag dropped, trimmed, never null. Logging the raw id
     /// would split one model across several rows the first time a "[1m]" context variant is selected.</summary>
     public static string CanonicalId(string? modelId)
@@ -110,7 +127,9 @@ public static class ModelPricing
         var isGlm = isOfficialGlm || id.StartsWith("zai-org/", StringComparison.OrdinalIgnoreCase);
         var cacheWriteMultiplier = isGlm ? 1.0 : CacheWriteMultiplier;
         // Frontier 5.1 reads cost $0.25/MTok; Opus 5.5 reads cost $0.20/MTok against $4 fresh input.
-        var isCheapCacheRead = id.Equals("claude-fable-5-1", StringComparison.OrdinalIgnoreCase)
+        var isCheapCacheRead = id.Equals("claude-fable-5-2", StringComparison.OrdinalIgnoreCase)
+            || id.Equals("claude-mythos-5-2", StringComparison.OrdinalIgnoreCase)
+            || id.Equals("claude-fable-5-1", StringComparison.OrdinalIgnoreCase)
                                || id.Equals("claude-mythos-5-1", StringComparison.OrdinalIgnoreCase);
         var cacheReadMultiplier = isOfficialGlm ? id.ToLowerInvariant() switch
         {
@@ -121,7 +140,9 @@ public static class ModelPricing
             ? CheapCacheReadMultiplier
             : id.Equals("claude-opus-5-5", StringComparison.OrdinalIgnoreCase)
                 ? 0.05
-            : id.Equals("gpt-6.1-sol", StringComparison.OrdinalIgnoreCase)
+            : id.Equals("gpt-6.2-astra", StringComparison.OrdinalIgnoreCase)
+              || id.Equals("gpt-6.2-sol", StringComparison.OrdinalIgnoreCase)
+              || id.Equals("gpt-6.1-sol", StringComparison.OrdinalIgnoreCase)
               || id.Equals("gpt-6.1-terra", StringComparison.OrdinalIgnoreCase)
                 ? 0.05
                 // GLM's cache-hit rate is per model, read from the endpoint: 0.20x input on 4.7 and 5.3 Flash,
@@ -151,19 +172,24 @@ public static class ModelPricing
         return (inputUsd + outputUsd) * SpeedMultiplier(id, serviceTier) / 1_000_000.0;
     }
 
-    /// <summary>API dollar rates, not subscription quota consumption. Ultrafast verified 2026-10-13.
+    private static readonly DateTime Gpt62UltrafastListPrice = new(2027, 3, 1, 8, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>API dollar rates, not subscription quota consumption. Ultrafast verified 2026-11-17.
     /// https://developers.openai.com/api/docs/pricing
     /// https://platform.claude.com/docs/en/build-with-claude/fast-mode
     /// A model with a separately priced fast/highspeed id already includes its premium in Table.</summary>
-    public static double SpeedMultiplier(string? modelId, string? serviceTier)
+    public static double SpeedMultiplier(string? modelId, string? serviceTier, DateTime? asOfUtc = null)
     {
         var id = Strip(modelId).ToLowerInvariant();
         var tier = serviceTier?.Trim().ToLowerInvariant();
+        if (tier == "ultrafast" && id is "gpt-6.2-astra" or "gpt-6.2-sol")
+            return (asOfUtc ?? DateTime.UtcNow) < Gpt62UltrafastListPrice ? 3 : 6;
         if (tier == "ultrafast" && id is "gpt-6-astra" or "gpt-6.1-sol") return 6;
         if (tier is not ("fast" or "priority")) return 1;
         if (id == "gpt-5.5") return 2.5;
         return id is "claude-opus-5-5" or "claude-opus-5" or "claude-opus-4-8"
-            or "gpt-6-astra" or "gpt-6.1-sol" or "gpt-6.1-terra" or "gpt-6-sol" or "gpt-6-luna"
+            or "claude-fable-5-2" or "claude-mythos-5-2"
+            or "gpt-6.2-astra" or "gpt-6.2-sol" or "gpt-6-astra" or "gpt-6.1-sol" or "gpt-6.1-terra" or "gpt-6-sol" or "gpt-6-luna"
             or "gpt-5.6-sol" or "gpt-5.6-terra" or "gpt-5.6-luna" ? 2 : 1;
     }
 

@@ -330,8 +330,8 @@ public sealed partial class CodexSession : ICodingSession, ISteerableSession
             _stdin = process.StandardInput;
             _launchPending = false;
             _ = Task.Run(WriteStdinLoop);
-            _ = Task.Run(ReadStdoutLoop);
-            _ = Task.Run(ReadStderrLoop);
+            _ = ProcessOutputReader.Run(ReadStdoutLoop, "Codex stdout");
+            _ = ProcessOutputReader.Run(ReadStderrLoop, "Codex stderr");
             _ = Task.Run(InitializeAsync);
         }
         catch (Exception ex)
@@ -653,10 +653,6 @@ public sealed partial class CodexSession : ICodingSession, ISteerableSession
                 displayName = known.DisplayName;
             if (string.IsNullOrWhiteSpace(description)) description = known.Description;
         }
-        // The compact composer pill uses this name. Only the 5.6 flagship keeps the "GPT Sol 5.6" product name;
-        // GPT-6 Sol must not be renamed into that generation.
-        if (id.Equals("gpt-5.6-sol", StringComparison.OrdinalIgnoreCase))
-            displayName = "GPT Sol 5.6";
         var resolved = entry["model"]?.GetValue<string>() ?? id;
         return new JsonObject
         {
@@ -943,12 +939,12 @@ public sealed partial class CodexSession : ICodingSession, ISteerableSession
         }
     }
 
-    private async Task ReadStdoutLoop()
+    private void ReadStdoutLoop()
     {
         try
         {
             string? line;
-            while ((line = await _proc!.StandardOutput.ReadLineAsync()) is not null)
+            while ((line = _proc!.StandardOutput.ReadLine()) is not null)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try { HandleLine(JsonNode.Parse(line) as JsonObject); }
@@ -958,12 +954,12 @@ public sealed partial class CodexSession : ICodingSession, ISteerableSession
         catch (Exception ex) { Debug.WriteLine($"vibecode: Codex stdout ended: {ex.Message}"); }
     }
 
-    private async Task ReadStderrLoop()
+    private void ReadStderrLoop()
     {
         try
         {
             string? line;
-            while ((line = await _proc!.StandardError.ReadLineAsync()) is not null)
+            while ((line = _proc!.StandardError.ReadLine()) is not null)
             {
                 lock (_stderr)
                 {

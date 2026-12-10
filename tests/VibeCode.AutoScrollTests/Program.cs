@@ -113,7 +113,10 @@ internal static partial class Program
             VerifyVirtualizedTranscript(host, window);
             host.Children.Clear();
             Pump("virtualized transcript unloads before main-chat checks");
+            VerifyEdgeScrollIsSmooth(host);
             VerifyMainChatScrolling(host, window);
+            host.Children.Clear();
+            VerifyThinkingScroll(host, window);
             host.Children.Clear();
             Pump("scrolling checks unload before tool-memory checks");
             VerifyToolMemory(host, false);

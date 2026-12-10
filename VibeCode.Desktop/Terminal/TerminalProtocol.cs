@@ -18,7 +18,7 @@ public sealed record TerminalPacket(string Type, string Text = "", bool Accepted
     TerminalAgent[]? Agents = null, TerminalRow[]? Rows = null, string Project = "",
     TerminalControls? Controls = null, TerminalSetting? Setting = null,
     TerminalSpeech? Speech = null, string ContextId = "", TerminalAttachment[]? Attachments = null,
-    string[]? Paths = null, string? AttachmentId = null);
+    string[]? Paths = null, string? AttachmentId = null, bool ConversationHidden = false);
 
 public static class TerminalWire
 {

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 namespace VibeCode.Services;
 
@@ -119,14 +120,20 @@ public static class NotificationSounds
     /// <summary>Bumped when a sound starts so an older play-loop stops early instead of stacking chimes.</summary>
     private static int _generation;
 
+    // Headless checks replace only the output device; the real selection and playback path still runs.
+    internal static Func<IWavePlayer>? OutputFactoryFixture { get; set; }
+
+    private static float PlaybackVolume(float normalVolume) =>
+        Math.Clamp(normalVolume, 0f, 1f) * (AppSettings.Current.NotificationSoundVolume / 100f);
+
     /// <summary>Play a sound by id, off the UI thread. Never throws: audio is optional chrome.</summary>
     public static void Play(string? id, float volume = 0.7f) => Play(Resolve(id), volume);
 
     public static void Play(NotificationSound sound, float volume = 0.7f)
     {
-        if (sound.IsSilent) { Interlocked.Increment(ref _generation); return; }
-
         var gen = Interlocked.Increment(ref _generation);
+        if (sound.IsSilent || AppSettings.Current.NotificationSoundVolume == 0) return;
+        var outputFactory = OutputFactoryFixture;
         _ = Task.Run(() =>
         {
             try
@@ -134,17 +141,28 @@ public static class NotificationSounds
                 using var reader = Open(sound);
                 if (reader is null) return;
 
-                using var output = new WaveOutEvent();
-                output.Volume = Math.Clamp(volume, 0f, 1f);
-                output.Init(reader);
+                using var output = outputFactory?.Invoke() ?? new WaveOutEvent();
+                var appliedVolume = PlaybackVolume(volume);
+                // Scale this chime's samples, without changing the shared Windows audio session volume.
+                var samples = new VolumeSampleProvider(reader.ToSampleProvider()) { Volume = appliedVolume };
+                output.Init(samples);
+                appliedVolume = PlaybackVolume(volume);
+                samples.Volume = appliedVolume;
+                if (gen != Volatile.Read(ref _generation) || appliedVolume == 0f) return;
                 output.Play();
                 while (output.PlaybackState == PlaybackState.Playing)
                 {
                     // A newer sound won the race — stop rather than layering.
-                    if (gen != Volatile.Read(ref _generation))
+                    var nextVolume = PlaybackVolume(volume);
+                    if (gen != Volatile.Read(ref _generation) || nextVolume == 0f)
                     {
                         try { output.Stop(); } catch { /* already gone */ }
                         break;
+                    }
+                    if (nextVolume != appliedVolume)
+                    {
+                        samples.Volume = nextVolume;
+                        appliedVolume = nextVolume;
                     }
                     Thread.Sleep(20);
                 }

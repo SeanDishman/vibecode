@@ -254,6 +254,7 @@ public partial class App : Application
                 Environment.NewLine + abandoned);
         }
         ApplyRenderRecovery(e.Args);
+        _ = Task.Run(ExtractedNativeFiles.Hold);
         SingleInstance.ShowRequested += () => Dispatcher.BeginInvoke(new Action(BringPrimaryShellForward));
 
         AppDomain.CurrentDomain.ProcessExit += (_, _) => CrashLog.ReleaseRunMarker();

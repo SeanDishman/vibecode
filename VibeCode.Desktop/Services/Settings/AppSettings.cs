@@ -34,6 +34,7 @@ public sealed class OpenChatState
     public bool UltrafastMode { get; set; }
     /// <summary>Unsent composer text. A force quit must not throw away a prompt the user was still writing.</summary>
     public string? Draft { get; set; }
+    public string? Notes { get; set; }
     /// <summary>Chat is held back from the Second Brain. Persisted so a restart cannot quietly start recording a
     /// chat the user deliberately muted.</summary>
     public bool ExcludeFromMemory { get; set; }
@@ -359,6 +360,14 @@ public sealed partial class AppSettings
     /// <summary>Which chime a toast plays. A <see cref="NotificationSounds"/> id: "silent", "classic", a bundled
     /// stem such as "06-marimba", or "custom:&lt;filename&gt;" for a file in %APPDATA%\VibeCode\Sounds.</summary>
     public string NotificationSound { get; set; } = NotificationSounds.DefaultId;
+
+    private int _notificationSoundVolume = 100;
+    /// <summary>Notification and preview loudness, as a percentage of the normal chime volume. 0 mutes.</summary>
+    public int NotificationSoundVolume
+    {
+        get => _notificationSoundVolume;
+        set => _notificationSoundVolume = Math.Clamp(value, 0, 100);
+    }
 
     /// <summary>When a visible Bridge has at least three agents and Windows reports another active display, keep the
     /// first two panes in the main shell and show the remaining panes in a coordinated companion window.</summary>

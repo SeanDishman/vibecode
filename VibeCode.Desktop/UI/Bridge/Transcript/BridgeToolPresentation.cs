@@ -14,11 +14,18 @@ internal static class BridgeToolPresentation
     {
         if (name == "use_tool" && Text(input, "tool_name") is { } inner
             && inner.StartsWith(BridgeMcpConnection.RuntimeName + "__", StringComparison.Ordinal))
-            (name, input) = (inner, (input as JsonObject)?["tool_input"]);
+            (name, input) = (ToolName(inner), (input as JsonObject)?["tool_input"]);
         return (name, BridgeMcpConnection.ToolArguments(input));
     }
 
     public static string? DisplayName(string name) => Label(ToolName(name));
+
+    public static bool IsTaskActivity(string name, JsonNode? input)
+    {
+        if (name == "use_tool") (name, _) = Unwrap(name, input);
+        return BridgeMcpConnection.MatchesOurTool(name, "chat_checkpoint")
+            || BridgeMcpConnection.MatchesOurTool(name, "bridge_file_edits");
+    }
 
     public static string? CardDisplayName(string name, JsonNode? input) => Label(ToolName(Unwrap(name, input).Name));
 

@@ -154,7 +154,7 @@ public sealed partial class MainViewModel
         var replacement = new ChatViewModel(old.Cwd, resume: old.SessionId, title: old.Title,
             accountId: old.AccountId, provider: old.Provider)
         {
-            Pinned = old.Pinned, Draft = old.Draft, ExcludeFromMemory = old.ExcludeFromMemory,
+            Pinned = old.Pinned, Draft = old.Draft, Notes = old.Notes, ExcludeFromMemory = old.ExcludeFromMemory,
             BridgeLabel = old.BridgeLabel, IsBridgeHost = old.IsBridgeHost, IsAdvancedBridgeHost = old.IsAdvancedBridgeHost,
             IsBridgeManager = old.IsBridgeManager,
             BridgeVisible = old.BridgeVisible, BridgeExpanded = old.BridgeExpanded,

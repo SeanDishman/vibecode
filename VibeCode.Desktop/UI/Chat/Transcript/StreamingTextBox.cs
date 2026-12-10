@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace VibeCode.UI;
@@ -24,6 +25,7 @@ public sealed class StreamingTextBox : TextBox
 
     private DispatcherOperation? _pendingRefresh;
     private bool _updating;
+    private bool _navigatingByKeyboard;
 
     public StreamingTextBox()
     {
@@ -31,6 +33,13 @@ public sealed class StreamingTextBox : TextBox
         IsUndoEnabled = false;
         // A range continues to pause updates after focus moves; keep that state visible until it is cleared.
         IsInactiveSelectionHighlightEnabled = true;
+        // A caret reveal must stop here, before the outer transcript ScrollViewer handles the bubbling event.
+        // A long thought can span many screens. Only a reader navigating its text should scroll to its caret.
+        RequestBringIntoView += (_, e) =>
+        {
+            if (!_navigatingByKeyboard && !(IsMouseCaptureWithin && Mouse.LeftButton == MouseButtonState.Pressed))
+                e.Handled = true;
+        };
         SelectionChanged += (_, _) => QueueRefresh();
         LostMouseCapture += (_, _) => QueueRefresh();
         Loaded += (_, _) => QueueRefresh();
@@ -51,6 +60,17 @@ public sealed class StreamingTextBox : TextBox
             Select(0, 0);
             QueueRefresh();
         };
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (!_navigatingByKeyboard && e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+        {
+            _navigatingByKeyboard = true;
+            // WPF can post the caret reveal for layout after the key event returns.
+            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => _navigatingByKeyboard = false));
+        }
+        base.OnPreviewKeyDown(e);
     }
 
     private void QueueRefresh()

@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -36,6 +35,7 @@ internal static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
         AppSettings.Current.AgentMemoryEnabled = false;
+        AppSettings.Current.CompactMode = true;
         AppSettings.Current.NotifyOnTurnEnd = AppSettings.Current.NotifyOnAwaitingInput = false;
         try
         {
@@ -44,6 +44,7 @@ internal static class Program
             ReplayedHistorySharesARow();
             VisibleRowsKeepThoughtsApart();
             HiddenToolCallsDoNotSplitARow();
+            TaskActionsKeepTheirOrder();
             RenderedTranscript();
             Console.WriteLine($"PASS: {_checks} thinking row checks. No live model calls.");
             Console.WriteLine("Rendered transcript: " + Pictures);
@@ -88,8 +89,10 @@ internal static class Program
             row.Text == "Check the firewall first.\n\nThen reload it and test SSH, carefully.");
         Check("live: the row settles as one Thought process", !row.Streaming && row.Header == "Thought process" && row.HasText);
         ToolCall(chat, "m1", 2, "Bash", new JsonObject { ["command"] = "sudo ufw reload" });
-        Check("live: the tool call still gets its own row below the thoughts",
-            chat.Items.Count == 2 && ReferenceEquals(chat.Items[0], row) && chat.Items[1] is CompactToolGroupItem);
+        var group = Rows<CompactToolGroupItem>(chat).Single();
+        Check("live: the shell dropdown contains the original thinking row followed by the settled command",
+            chat.Items.Count == 1 && group.Rows.SequenceEqual(new ItemVm[] { row, group.Tools.Single() })
+            && group.Tools[0].Result == "ok");
     }
 
     /// <summary>Some adapters send one finished message for the whole reply, after every block has streamed.</summary>
@@ -119,11 +122,23 @@ internal static class Program
         Replay(chat, "assistant", Message("m3", ToolUse(id, "Bash", new JsonObject { ["command"] = "ls" })));
         Replay(chat, "user", ToolResult(id));
         Replay(chat, "assistant", Message("m4", Thinking("Old third thought.")));
-        Replay(chat, "assistant", Message("m4", Text("Done.")));
-        var thoughts = Rows<ThinkingItem>(chat);
-        Check("history: back-to-back blocks reopen as one row",
-            thoughts.Count == 2 && thoughts[0].Text == "Old first thought.\n\nOld second thought.");
-        Check("history: a thought after a tool call keeps its own row", thoughts[1].Text == "Old third thought.");
+        var second = "tool-" + ++_ids;
+        Replay(chat, "assistant", Message("m4", ToolUse(second, "Bash", new JsonObject { ["command"] = "pwd" })));
+        Replay(chat, "user", ToolResult(second, failed: true));
+        Replay(chat, "assistant", Message("m4", Thinking("Ready to reply."), Text("Done.")));
+        var group = Rows<CompactToolGroupItem>(chat).Single();
+        Check("history: alternating thoughts and commands reopen in order inside one shell dropdown",
+            group.Rows.ToList() is [ThinkingItem { Text: "Old first thought.\n\nOld second thought." },
+                ToolItem { Result: "ok" }, ThinkingItem { Text: "Old third thought." }, ToolItem { IsError: true }]
+            && group.CountText == "2 commands" && group.SuccessCount == 1 && group.FailureCount == 1);
+        Check("history: thoughts before an answer stay beside the answer",
+            chat.Items.ToList() is [CompactToolGroupItem, ThinkingItem { Text: "Ready to reply." }, TextItem { Text: "Done." }]);
+
+        var mirror = typeof(PhoneBridgeMirror).GetMethod("SerializeItems", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var phoneRows = ((List<string>)mirror.Invoke(null, [chat])!).Select(json => JsonNode.Parse(json)!).ToList();
+        Check("the phone still receives each individual row in its original order",
+            phoneRows.Select(r => (string?)r["k"]).SequenceEqual(["thinking", "tool", "thinking", "tool", "thinking", "assistant"])
+            && phoneRows.Zip(phoneRows.Skip(1)).All(pair => (long)pair.First["seq"]! < (long)pair.Second["seq"]!));
     }
 
     private static void VisibleRowsKeepThoughtsApart()
@@ -153,6 +168,37 @@ internal static class Program
             row.Text == "Mark the task done.\n\nNow deploy." && chat.Items.Count == 1);
     }
 
+    private static void TaskActionsKeepTheirOrder()
+    {
+        var chat = Chat("task-actions");
+        var bridge = typeof(ChatViewModel).Assembly.GetType("VibeCode.Services.BridgeMcpConnection")!;
+        var server = (string)bridge.GetProperty("RuntimeName", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var wrapped = new JsonObject { ["tool_name"] = server + "__bridge_file_edits",
+            ["tool_input"] = new JsonObject { ["path"] = "first.cs" } };
+        var checkpoint = "mcp__" + server + "__chat_checkpoint";
+        ToolCall(chat, "task", 0, checkpoint, new JsonObject { ["objective"] = "Check the build" });
+        var first = Rows<CompactToolGroupItem>(chat).Single();
+        Check("a lone checkpoint keeps its ordinary tool card", !first.UseCompactDisplay);
+        Ingest(chat, BlockStart(1, ToolUse("late", "use_tool", new JsonObject())));
+        StreamThinking(chat, "next", 0, "Check the other file.");
+        ToolCall(chat, "next", 1, "mcp_" + server + "_bridge_file_edits", new JsonObject { ["path"] = "second.cs" });
+        Ingest(chat, Assistant("task", ToolUse("late", "use_tool", wrapped)));
+        Ingest(chat, ToolResult("late", failed: true));
+        Check("mixed provider names and a late wrapper become one task dropdown in call order",
+            chat.Items.Count == 1 && first.UseCompactDisplay && first.Name == "Task activity" && first.CountText == "3 actions"
+            && first.Rows.ToList() is [ToolItem { DisplayName: "Save task checkpoint" },
+                ToolItem { DisplayName: "Check file edit history", HeaderSummary: "first.cs", IsError: true }, ThinkingItem,
+                ToolItem { DisplayName: "Check file edit history", HeaderSummary: "second.cs" }]);
+        ToolCall(chat, "next", 2, "mcp__another_server__chat_checkpoint", new JsonObject());
+        ToolCall(chat, "next", 3, checkpoint, new JsonObject());
+        Check("a tool of the same name on another server breaks the run",
+            chat.Items.ToList() is [CompactToolGroupItem, CompactToolGroupItem { Kind: CompactToolGroupItem.WebKind },
+                CompactToolGroupItem { Kind: CompactToolGroupItem.TaskKind, UseCompactDisplay: false }]);
+        chat.Items.Add(new UserItem { Text = "Next turn", Owner = chat });
+        ToolCall(chat, "next-turn", 0, checkpoint, new JsonObject());
+        Check("a user prompt starts a fresh group", Rows<CompactToolGroupItem>(chat).Count(group => group.Kind == CompactToolGroupItem.TaskKind) == 3);
+    }
+
     private static void RenderedTranscript()
     {
         var resources = Application.Current.Resources;
@@ -163,41 +209,113 @@ internal static class Program
         var vm = new MainViewModel();
         var chat = Chat("rendered");
         vm.Chats.Add(chat);
-        chat.Items.Add(new UserItem { Text = "Reload the firewall and make sure nothing broke.", Owner = chat });
-        StreamThinking(chat, "r1", 0, "The user wants the firewall reloaded. Check the current rules first.");
-        StreamThinking(chat, "r1", 1, "Reloading is safe as long as port 22 stays open.");
-        ToolCall(chat, "r1", 2, "Bash", new JsonObject { ["command"] = "sudo ufw status && sudo ufw reload" });
-        StreamThinking(chat, "r2", 0, "The reload finished. Now confirm SSH and the site still answer.");
-        StreamThinking(chat, "r2", 1, "One command can check both.");
-        StreamThinking(chat, "r2", 2, "Use a short timeout so a dead port fails fast.");
-        ToolCall(chat, "r2", 3, "Bash", new JsonObject { ["command"] = "ssh -o ConnectTimeout=5 vps true && curl -sI https://example.com" });
-        StreamThinking(chat, "r3", 0, "Both responded.");
-        StreamText(chat, "r3", 1, "SSH and the site both still work after reloading the firewall.");
+        chat.Items.Add(new UserItem { Text = "Check the build and save a task checkpoint.", Owner = chat });
+        string[] commands = ["git status --short", "dotnet build", "dotnet test", "git diff --check"];
+        string[] notes = ["Check the working tree.", "Build the project.", "Run the tests.", "Check the diff."];
+        for (var i = 0; i < commands.Length; i++)
+        {
+            StreamThinking(chat, "shell" + i, 0, notes[i]);
+            ToolCall(chat, "shell" + i, 1, "Bash", new JsonObject { ["command"] = commands[i] });
+        }
+        ToolCall(chat, "actions", 0, "chat_checkpoint", new JsonObject { ["objective"] = "Verify the desktop build" });
+        ToolCall(chat, "actions", 1, "bridge_file_edits", new JsonObject { ["path"] = "UI/ChatViewModel.cs" });
+        ToolCall(chat, "actions", 2, "bridge_file_edits", new JsonObject { ["path"] = "UI/Items.cs" });
+        StreamText(chat, "actions", 3, "The build and tests passed.");
         Property(vm, "ActiveChat", chat);
         var shell = (MainWindow)typeof(MainWindow).GetConstructors(Hidden)
             .Single(ctor => ctor.GetParameters().Length == 3).Invoke([vm, null, true]);
         shell.Width = 1400;
         shell.Height = 900;
-        _ = new WindowInteropHelper(shell).EnsureHandle();
+        // Deferred tool bodies instantiate only under a visible ancestor. Keep the fixture offscreen.
+        shell.WindowStartupLocation = WindowStartupLocation.Manual;
+        shell.Left = shell.Top = -32000;
+        shell.ShowInTaskbar = shell.ShowActivated = false;
+        shell.Show();
         Layout(shell);
 
         var list = (ListBox)shell.FindName("MsgList");
-        var thoughts = Rows<ThinkingItem>(chat);
-        var toggles = Descendants<ToggleButton>(list).Where(toggle => toggle.Name == "thToggle").ToList();
-        Check("rendered: six thinking blocks show as three Thought process rows",
-            thoughts.Count == 3 && toggles.Count == 3 && toggles.Select(toggle => toggle.DataContext).SequenceEqual(thoughts));
-        Check("rendered: each row reads Thought process", toggles.All(toggle =>
-            Descendants<TextBlock>(toggle).Any(text => text.Text == "Thought process")));
+        var bash = Rows<CompactToolGroupItem>(chat).Single(g => g.Kind == CompactToolGroupItem.BashKind);
+        var task = Rows<CompactToolGroupItem>(chat).Single(g => g.Kind == CompactToolGroupItem.TaskKind);
+        var labels = Descendants<TextBlock>(list).Select(label => label.Text).ToList();
+        Check("rendered: both screenshot sequences collapse to two headers with the right counts",
+            chat.Items.Count == 4 && labels.Contains("Bash") && labels.Contains("4 commands")
+            && labels.Contains("Task activity") && labels.Contains("3 actions")
+            && !Descendants<ToggleButton>(list).Any(t => t.Name is "thToggle" or "compactRowToggle"));
         Render(shell, Path.Combine(Pictures, "collapsed.png"));
 
-        toggles[1].IsChecked = true;
+        var bashToggle = Descendants<ToggleButton>(list).Single(t => ReferenceEquals(t.DataContext, bash));
+        bashToggle.IsChecked = true;
         Layout(shell);
-        var body = Descendants<TextBox>(list).Single(box => ReferenceEquals(box.DataContext, thoughts[1]));
-        Check("rendered: opening a row shows every block in it, a blank line apart",
-            ((FrameworkElement)body.Parent).Visibility == Visibility.Visible && body.Text ==
-            "The reload finished. Now confirm SSH and the site still answer.\n\nOne command can check both.\n\n" +
-            "Use a short timeout so a dead port fails fast.");
+        var rows = Descendants<ToggleButton>(list).Where(t => t.Name is "thToggle" or "compactRowToggle").ToList();
+        Check("rendered: opening Bash reveals each thought and command in order",
+            bash.Expanded && rows.Count == 8 && rows.Select(t => t.DataContext).SequenceEqual(bash.Rows));
+        rows[0].IsChecked = true;
+        rows[1].IsChecked = true;
+        Layout(shell);
+        var bodies = Descendants<TextBox>(list).Select(box => box.Text).ToList();
+        Check("rendered: individual thought, command and result details open",
+            bodies.Contains(notes[0]) && bodies.Contains(commands[0]) && bodies.Contains("ok"));
         Render(shell, Path.Combine(Pictures, "expanded.png"));
+
+        bashToggle.IsChecked = false;
+        Descendants<ToggleButton>(list).Single(t => ReferenceEquals(t.DataContext, task)).IsChecked = true;
+        Layout(shell);
+        rows = Descendants<ToggleButton>(list).Where(t => t.Name == "compactRowToggle").ToList();
+        Check("rendered: each task action has its own visible name and objective or path",
+            rows.Select(t => t.DataContext).SequenceEqual(task.Tools) && rows.All(t =>
+            {
+                var tool = (ToolItem)t.DataContext;
+                var text = Descendants<TextBlock>(t).Where(label => label.Visibility == Visibility.Visible).Select(label => label.Text).ToList();
+                return text.Contains(tool.DisplayName) && text.Contains(tool.HeaderSummary);
+            }));
+        Render(shell, Path.Combine(Pictures, "task-activity.png"));
+        rows[1].IsChecked = true;
+        Layout(shell);
+        var action = task.Tools[1];
+        var actionDetails = Descendants<TextBox>(list).Where(box => box.IsVisible && ReferenceEquals(box.DataContext, action))
+            .Select(box => box.Text).ToList();
+        Check("rendered: a task action exposes its individual input and result", actionDetails.Contains(action.InputPretty)
+            && actionDetails.Contains("ok"));
+
+        chat.SetCompactMode(false);
+        Layout(shell);
+        var full = Descendants<ToggleButton>(list).Where(t => t.DataContext is ToolItem or ThinkingItem).Select(t => t.DataContext);
+        Check("rendered: turning off compact mode restores all individual rows in order",
+            full.SequenceEqual(bash.Rows.Concat(task.Rows)));
+
+        chat.SetCompactMode(true);
+        var passage = string.Join("\n", Enumerable.Repeat("A line in the expanded thought.", 75));
+        StreamThinking(chat, "reading", 0, passage);
+        var reading = Rows<ThinkingItem>(chat).Single();
+        CheckWhileReading(reading, reading, () => ToolCall(chat, "reading", 1, "Bash", new JsonObject { ["command"] = "git status" }),
+            "a command arriving under an open thought preserves its selection and screen position");
+
+        StreamThinking(chat, "reading-task", 0, passage);
+        var taskThought = Rows<ThinkingItem>(chat).Last();
+        ToolCall(chat, "reading-task", 1, "chat_checkpoint", new JsonObject { ["objective"] = "Verify scrolling" });
+        var firstTask = Rows<CompactToolGroupItem>(chat).Last();
+        CheckWhileReading(taskThought, firstTask, () => ToolCall(chat, "reading-task", 2, "bridge_file_edits", new JsonObject { ["path"] = "UI.cs" }),
+            "a second task action keeps the first action's open thought in place");
+
+        void CheckWhileReading(ThinkingItem thought, ItemVm row, Action append, string description)
+        {
+            list.ScrollIntoView(row);
+            Layout(shell);
+            var toggle = Descendants<ToggleButton>(list).Single(t => ReferenceEquals(t.DataContext, thought));
+            toggle.IsChecked = true;
+            Layout(shell);
+            var reader = Descendants<StreamingTextBox>(list).Single(t => ReferenceEquals(t.DataContext, thought));
+            reader.Select(reader.Text.Length - 24, 12);
+            Layout(shell);
+            var selected = reader.SelectedText;
+            double LineY() => reader.TranslatePoint(reader.GetRectFromCharacterIndex(reader.SelectionStart).TopLeft, list).Y;
+            var y = LineY();
+            append();
+            Layout(shell);
+            Check(description, reader.IsVisible && ReferenceEquals(reader.DataContext, thought)
+                && reader.SelectedText == selected && Math.Abs(LineY() - y) < 1);
+            toggle.IsChecked = false;
+        }
     }
 
     // ---------- Claude Code stream-json shapes ----------
@@ -256,13 +374,14 @@ internal static class Program
     private static JsonObject Text(string text) => new() { ["type"] = "text", ["text"] = text };
     private static JsonObject ToolUse(string id, string name, JsonObject input) =>
         new() { ["type"] = "tool_use", ["id"] = id, ["name"] = name, ["input"] = input };
-    private static JsonObject ToolResult(string id) => new()
+    private static JsonObject ToolResult(string id, bool failed = false) => new()
     {
         ["type"] = "user",
         ["message"] = new JsonObject
         {
             ["role"] = "user",
-            ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = id, ["content"] = "ok" }),
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = id,
+                ["content"] = failed ? "failed" : "ok", ["is_error"] = failed }),
         },
     };
 

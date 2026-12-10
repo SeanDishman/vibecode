@@ -324,8 +324,8 @@ public sealed partial class ClaudeSession : ICodingSession, ISteerableSession, I
         _stdin = _proc.StandardInput;
 
         _ = Task.Run(WriteStdinLoop);
-        _ = Task.Run(ReadStdoutLoop);
-        _ = Task.Run(ReadStderrLoop);
+        _ = ProcessOutputReader.Run(ReadStdoutLoop, "Claude stdout");
+        _ = ProcessOutputReader.Run(ReadStderrLoop, "Claude stderr");
         _ = Task.Run(InitializeAsync);
     }
 
@@ -452,13 +452,13 @@ public sealed partial class ClaudeSession : ICodingSession, ISteerableSession, I
         return psi;
     }
 
-    private async Task ReadStdoutLoop()
+    private void ReadStdoutLoop()
     {
         try
         {
             var reader = _proc!.StandardOutput;
             string? line;
-            while ((line = await reader.ReadLineAsync()) is not null)
+            while ((line = reader.ReadLine()) is not null)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try { HandleLine(line); }
@@ -468,13 +468,13 @@ public sealed partial class ClaudeSession : ICodingSession, ISteerableSession, I
         catch (Exception ex) { Debug.WriteLine($"vibecode: stdout loop ended: {ex.Message}"); }
     }
 
-    private async Task ReadStderrLoop()
+    private void ReadStderrLoop()
     {
         try
         {
             var reader = _proc!.StandardError;
             string? line;
-            while ((line = await reader.ReadLineAsync()) is not null)
+            while ((line = reader.ReadLine()) is not null)
             {
                 lock (_stderr)
                 {

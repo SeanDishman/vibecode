@@ -89,7 +89,7 @@ public sealed class AccountInfo : Observable
     /// <summary>The single checkmark in the unified AI-account list belongs to Claude only when Claude is selected.</summary>
     public bool IsVibeCodeSelected => IsCurrent
                                       && string.Equals(AppSettings.Current.DefaultProvider, "claude", StringComparison.OrdinalIgnoreCase);
-    public void RefreshProviderSelection() => Raise(nameof(IsVibeCodeSelected));
+    public void RefreshProviderSelection() { Raise(nameof(IsVibeCodeSelected)); Raise(nameof(Label)); Raise(nameof(Initial)); }
 
     private static string FormatPlan(string? plan) => plan?.Trim().ToLowerInvariant() switch
     {

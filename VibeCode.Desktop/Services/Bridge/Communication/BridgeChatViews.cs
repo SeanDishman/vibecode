@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using VibeCode.AgentStatus.Mcp.Bridge;
 using VibeCode.AgentStatus.Mcp.Contracts;
 
 namespace VibeCode.Services;
@@ -7,7 +8,8 @@ namespace VibeCode.Services;
 /// The targeted reads behind bridge_read_chat's view argument. The default read stays the full lossless transcript, but
 /// paging through a peer's whole history to learn what it decided pours that history into the reader's own context and
 /// brings its compaction sooner. Each view is one small, bounded page: the peer's saved checkpoint, only the human's
-/// messages, the newest messages first, or the messages that mention a term.
+/// messages, the newest messages first, or the messages that mention a term. The role argument narrows the same way
+/// on both reads: only the human's messages, only the AI's replies, or the entire chat.
 /// </summary>
 public static class BridgeChatViews
 {
@@ -17,12 +19,31 @@ public static class BridgeChatViews
     public const int TermMaxLength = 120;
     private const int MaxMessages = 40;
 
-    public static JsonObject Build(string view, string? term, BridgeChatSnapshot chat, TaskCheckpoint? checkpoint)
+    /// <summary>A read's role argument, checked: user, assistant, or all when omitted.</summary>
+    public static string Role(string? role)
+    {
+        var who = role ?? "all";
+        if (!BridgeMcpTools.ReadRoles.Contains(who))
+            throw new StatusValidationException("role must be user (the human's messages), assistant (the AI's replies) or all; omit it for the entire chat.");
+        return who;
+    }
+
+    /// <summary>One side of the conversation: role=user keeps the human's messages, role=assistant the AI's replies, and
+    /// all keeps everything. Messages keep their index, which stays their position in the whole chat.</summary>
+    public static IReadOnlyList<BridgeChatMessage> OfRole(IReadOnlyList<BridgeChatMessage> messages, string role) =>
+        role == "all" ? messages : messages.Where(m => m.Role == role).ToArray();
+
+    public static JsonObject Build(string view, string? term, BridgeChatSnapshot chat, TaskCheckpoint? checkpoint, string? role = null)
     {
         if (!Names.Contains(view))
             throw new StatusValidationException("view must be checkpoint, user_messages, tail or query; omit it for the full read.");
         if (view != "query" && !string.IsNullOrEmpty(term))
             throw new StatusValidationException("term is only used with view=query.");
+        var who = Role(role);
+        if (view == "checkpoint" && who != "all")
+            throw new StatusValidationException("role picks transcript messages, but view=checkpoint returns the saved checkpoint. Omit role, or use it without view or with view=tail or query.");
+        if (view == "user_messages" && who == "assistant")
+            throw new StatusValidationException("view=user_messages reads only the human's messages. For only the AI's replies, pass role=assistant without view, or with view=tail or query.");
         var page = new JsonObject
         {
             ["agent_id"] = chat.ChatId, ["agent_number"] = chat.AgentNumber, ["provider"] = chat.Provider,
@@ -48,11 +69,13 @@ public static class BridgeChatViews
             return page;
         }
 
-        IEnumerable<BridgeChatMessage> source = chat.Messages;
+        // user_messages is the human's side, oldest first; tail and query read newest first.
+        if (view == "user_messages") who = "user";
+        page["role"] = who;
+        IEnumerable<BridgeChatMessage> source = OfRole(chat.Messages, who);
         var cleanTerm = term?.Trim() ?? "";
-        if (view == "user_messages") source = source.Where(m => m.Role == "user");
-        else if (view == "tail") source = source.Reverse();
-        else
+        if (view == "tail") source = source.Reverse();
+        else if (view == "query")
         {
             if (cleanTerm.Length == 0 || cleanTerm.Length > TermMaxLength)
                 throw new StatusValidationException($"view=query needs a term of 1 to {TermMaxLength} characters.");

@@ -6,7 +6,7 @@ $failures = [Collections.Generic.List[string]]::new()
 $privateFeature = '(?i:grok|daybreak|shannon|jailbr|uncensored|attacktactics|safetyrefus|safetyrewind|\bmitre\b)|Mitre'
 $privateBehavior = 'RestartOnOpusAsync|CybersecurityContinuePrompt|ReturnToOpusBeforeTaskAsync|BlockedClaude'
 $binaryExtensions = @('.exe','.dll','.so','.lib','.apk','.jar','.zip','.7z','.msi','.nupkg','.pdb','.dmp','.pem','.key','.p12','.pfx','.keystore','.jks','.jsonl')
-$textExtensions = @('.cs','.csproj','.xaml','.xml','.json','.md','.txt','.kt','.kts','.ps1','.py','.mjs','.js','.yml','.yaml','.toml','.props','.targets','.config')
+$textExtensions = @('.cs','.csproj','.xaml','.xml','.json','.md','.txt','.kt','.kts','.ps1','.py','.mjs','.js','.yml','.yaml','.toml','.props','.targets','.config','.sh')
 foreach ($relative in $paths) {
     $path = [IO.Path]::GetFullPath((Join-Path $repositoryRoot $relative))
     if (-not $path.StartsWith($repositoryRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {

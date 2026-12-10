@@ -36,8 +36,10 @@ try {
     Invoke-Regression VibeCode.McpHostTests @('--only=bridge', '--quick')
     Invoke-Regression VibeCode.McpHostTests @('--only=fallback')
     Invoke-Regression VibeCode.McpHostTests @('--only=shared')
+    Invoke-Regression VibeCode.McpHostTests @('--only=readers')
     Invoke-Regression VibeCode.McpHostTests @('--only=ui')
     Invoke-Regression VibeCode.AutoScrollTests
+    Invoke-Regression VibeCode.ThinkingRowTests
     Invoke-Regression VibeCode.PhoneConnectivityTests
     Invoke-Regression VibeCode.PhoneMirrorTests
     Invoke-Regression VibeCode.PhoneSecurityTests

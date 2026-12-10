@@ -42,7 +42,7 @@ public static class NotificationService
     /// <summary>Decision seam kept independent from toast construction so interrupt behavior is regression-testable.</summary>
     internal static bool ShouldNotifyTurnFinished(ChatViewModel chat, bool userInterrupted)
     {
-        if (userInterrupted) return false;
+        if (userInterrupted || AnonMode.IsEnabled) return false;
         if (!AppSettings.Current.NotifyOnTurnEnd) return false;
         if (chat.HasQueued) return false;   // queued prompts auto-send right now - the agent never stopped for the user
         return !IsChatVisibleToUser(chat);
@@ -170,6 +170,7 @@ public static class NotificationService
 
     private static void Show(ChatViewModel? chat, ToastKind kind, string title, string body, bool isError)
     {
+        if (AnonMode.IsEnabled) return;
         // Raised from provider event handlers that are already marshalled to the UI thread, but stay defensive:
         // a toast created on a worker thread would crash the whole app, not just skip a notification.
         var dispatcher = Application.Current?.Dispatcher;
@@ -190,6 +191,11 @@ public static class NotificationService
             PlayToastSound();
         }
         catch { /* notifications are best-effort chrome - never take the app down over one */ }
+    }
+
+    internal static void DismissForAnonMode()
+    {
+        foreach (var toast in Open.ToArray()) toast.Dismiss(immediate: true);
     }
 
     // ---------------- notification sound ----------------

@@ -28,7 +28,7 @@ Windows 10/11 x64 is supported. The managed CLI installer runs for your Windows 
 
 **One chat, with the details visible.** Stream responses and reasoning, inspect tool calls and file changes, attach files, queue follow-ups, and choose the model and reasoning level for each chat. Saved conversations and recovery checkpoints help you pick work back up.
 
-**Several agents, one project.** Bridges put agents side by side with task names, activity, messages, and per-agent accounts. Advanced Bridges add orchestrators, workers, dependencies, and review settings. Agent teams can also share a terminal. [Managed worker controls](docs/managed-worker-controls.md)
+**Several agents, one project.** Bridges put agents side by side with task names, activity, messages, and per-agent accounts. Advanced Bridges add orchestrators, workers, dependencies, and review settings. Agent teams can also share a terminal. Type `/announce` followed by a message to reach every agent in the current chat or Bridge. [Managed worker controls](docs/managed-worker-controls.md)
 
 **Your development tools.** Connect MCP servers in Settings, inspect the tools an agent uses, and handle approvals in the conversation. The app includes a file viewer, task checklists, per-turn file undo, and controls to stop or steer work.
 
@@ -62,6 +62,9 @@ Choose a graph, board, lanes, or one of the animated scenes. The wall supports a
 
 - **Dictation and Jarvis:** voice input, a separate desktop-assistant conversation, and supported Windows actions. Speech services and local models are configured in Settings.
 - **Optional Second Brain:** enable the extension and configure a compatible memory service to use it. Per-chat controls govern access.
+- **Anon mode** in Settings > Developer hides existing chats in this session while you work in a new one.
+- **Chat notes** save a personal notepad for each conversation, including notes written before its first message.
+- **Visualizations** open from a card in the transcript when a reply contains a supported visualization reference.
 - **Phone companion** lets you read and reply to desktop chats from Android through your own SSH relay. [Phone setup and upgrade guide](mobile/README.md)
 - **Workspace organization:** pin or lock chats, group them by directory, and use multiple windows or displays.
 

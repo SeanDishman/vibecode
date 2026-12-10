@@ -76,27 +76,49 @@ public static class TranscriptSelection
     internal static void Hold(ListBox list, int first, int last) =>
         ((Session?)list.GetValue(SessionProperty))?.Hold(first, last);
 
+    /// <summary>Test seam: a drag that began in row <paramref name="anchor"/> and is now held at <paramref name="point"/>
+    /// (list coordinates), in the state a real mouse move leaves it: range drawn, and the edge scrolling running when the
+    /// point is in an edge zone. No mouse is captured, so a test never takes the real pointer.</summary>
+    internal static void DragTo(ListBox list, int anchor, Point point) =>
+        ((Session?)list.GetValue(SessionProperty))?.DragTo(anchor, point);
+
+    /// <summary>Test seam: the button was released; the range stays held.</summary>
+    internal static void EndDrag(ListBox list) => ((Session?)list.GetValue(SessionProperty))?.EndDrag();
+
+    /// <summary>Test seam: drop the held range, as Esc or a click elsewhere does.</summary>
+    internal static void ClearRange(ListBox list) => ((Session?)list.GetValue(SessionProperty))?.Clear();
+
     /// <summary>The user is selecting in this list: the button is down in a message, or a cross-message range is held.
     /// <see cref="AutoScroll"/> holds the transcript still meanwhile, so new output never moves it under the selection.</summary>
     internal static bool IsSelecting(ListBox list) =>
         ((Session?)list.GetValue(SessionProperty))?.IsSelecting ?? false;
+
+    /// <summary>The drag itself is scrolling this list upward right now: the pointer is held at or past its top edge.
+    /// That is the reader leaving the bottom, as surely as a mouse wheel is.</summary>
+    internal static bool IsDragScrollingUp(ListBox list) =>
+        ((Session?)list.GetValue(SessionProperty))?.IsDragScrollingUp ?? false;
 
     /// <summary>Per-list state. One instance is attached to the list for as long as the behaviour is on.</summary>
     private sealed class Session
     {
         // ===================== DRAGGING PAST THE EDGE =====================
         // The transcript is a pixel-scrolling VIRTUALIZING list of wildly variable-height messages, which means
-        // ScrollViewer.VerticalOffset is not a stable number: the panel estimates the extent from the containers
-        // it has realised so far, and every tick of an auto-scroll realises more of them and re-estimates, nudging
-        // the offset. Stepping with "VerticalOffset + step" fed that estimate straight back in as the next input,
-        // so the correction and the step compounded and the transcript visibly shook.
+        // ScrollViewer.VerticalOffset is not a stable coordinate: the panel estimates the extent from the containers it
+        // has realised so far, and whenever it re-estimates (rows realised by the scroll, a reply growing) the offset
+        // NUMBER shifts while the content on screen stays exactly where it was.
         //
-        // The timer now owns a target of its own and never reads the live offset back, so re-estimation moves the
-        // content once instead of being amplified into an oscillation. Smaller steps at screen rate rather than
-        // 34px lurches five times a second: the same speed, realising a few containers per frame instead of a
-        // screenful at once.
+        // So the timer must never keep an absolute target of its own. It did, for a while - seeded once and "never read
+        // back" - and after every re-estimate that stale number named different content: the view was thrown hundreds
+        // or thousands of pixels up or down, then crawled back, for as long as the drag lasted. Measured on a list of
+        // mixed row heights with a reply growing underneath: 18 of 98 moves went the wrong way, 6,305 px in total.
+        //
+        // Each tick therefore steps from where the transcript IS: live offset plus speed times the time that really
+        // passed. Measured the same way: every move the same size, none the wrong way. (An earlier version stepped from
+        // the live offset too and shook. That was the chat's stick-to-bottom rule pinning the view under the drag, which
+        // now stands down while a selection is in progress - see AutoScroll and MainWindow.OnMsgScrollChanged.)
         private const double EdgeZone = 26;      // px from the top/bottom edge that starts auto-scrolling
         private const double EdgeTickMs = 16;    // one step per frame
+        private const double EdgeMaxStepSeconds = 0.1;   // a stalled UI thread does not turn into one huge step
         private const double EdgeSlowPxPerSec = 260;   // just inside the edge
         private const double EdgeFastPxPerSec = 1400;  // pushed well past it
 
@@ -117,7 +139,7 @@ public static class TranscriptSelection
         private DispatcherTimer? _edgeTimer;
         private int _edgeDirection;
         private double _edgeSpeed;              // px/sec, ramped by how far past the edge the pointer is
-        private double _edgeTarget;             // where WE are scrolling to; never read back from the ScrollViewer
+        private long _edgeLastTick;             // Stopwatch timestamp of the previous step
         private ScrollViewer? _scroller;        // cached: the tree walk to find it ran on every single tick
 
         public Session(ListBox list)
@@ -125,13 +147,13 @@ public static class TranscriptSelection
             _list = list;
             list.PreviewMouseLeftButtonDown += OnMouseDown;
             list.PreviewMouseMove += OnMouseMove;
-            list.PreviewMouseLeftButtonUp += OnMouseUp;
+            list.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(OnMouseUp), handledEventsToo: true);
             list.PreviewKeyDown += OnKeyDown;
             // ContextMenuOpening rather than the right-button events: this is the hook WPF itself consults
             // before opening a menu, so handling it here reliably pre-empts the per-message BlockMenu.
             list.AddHandler(FrameworkElement.ContextMenuOpeningEvent,
                 new ContextMenuEventHandler(OnContextMenuOpening), handledEventsToo: true);
-            list.LostMouseCapture += OnLostCapture;
+            list.AddHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(OnLostCapture), handledEventsToo: true);
             list.DataContextChanged += OnDataContextChanged;
             list.Unloaded += OnUnloaded;
             // The highlight is painted in list coordinates, so it has to be repainted as the content moves.
@@ -144,16 +166,18 @@ public static class TranscriptSelection
             Clear();
             _list.PreviewMouseLeftButtonDown -= OnMouseDown;
             _list.PreviewMouseMove -= OnMouseMove;
-            _list.PreviewMouseLeftButtonUp -= OnMouseUp;
+            _list.RemoveHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(OnMouseUp));
             _list.PreviewKeyDown -= OnKeyDown;
             _list.RemoveHandler(FrameworkElement.ContextMenuOpeningEvent,
                 new ContextMenuEventHandler(OnContextMenuOpening));
-            _list.LostMouseCapture -= OnLostCapture;
+            _list.RemoveHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(OnLostCapture));
             _list.DataContextChanged -= OnDataContextChanged;
             _list.Unloaded -= OnUnloaded;
             _list.RemoveHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnScrollChanged));
             ((INotifyCollectionChanged)_list.Items).CollectionChanged -= OnItemsChanged;
         }
+
+        public bool IsDragScrollingUp => _dragging && _edgeDirection < 0 && _edgeTimer is not null;
 
         // Armed counts only while the button is really down: a press released outside the list is never seen here.
         public bool IsSelecting => _dragging || _active || _armed && Mouse.LeftButton == MouseButtonState.Pressed;
@@ -167,6 +191,21 @@ public static class TranscriptSelection
             _focusItem = ItemAt(last);
             _active = true;
             ShowAdorner();
+        }
+
+        public void DragTo(int anchor, Point point)
+        {
+            if (!_dragging)
+            {
+                Clear();
+                _anchor = _focus = anchor;
+                _anchorItem = _focusItem = ItemAt(anchor);
+                _dragging = true;
+                _active = true;
+                ShowAdorner();
+            }
+            SetFocus(IndexAt(point));
+            UpdateEdgeScroll(point);
         }
 
         public (int First, int Last) Range =>
@@ -214,8 +253,8 @@ public static class TranscriptSelection
 
         private void OnMouseMove(object sender, MouseEventArgs e)
         {
-            if (!_armed) return;
-            if (e.LeftButton != MouseButtonState.Pressed) { _armed = false; return; }
+            if (!_armed && !_dragging) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { EndDrag(); return; }
 
             var point = e.GetPosition(_list);
             if (!_dragging)
@@ -225,11 +264,11 @@ public static class TranscriptSelection
                 var over = IndexAt(point);
                 if (over < 0 || over == _anchor) return;
                 if (Math.Abs(point.Y - _down.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-                BeginDrag();
+                if (!BeginDrag()) return;
             }
 
             SetFocus(IndexAt(point));
-            UpdateEdgeScroll(point);
+            UpdateEdgeScroll(point, e.MouseDevice);
             e.Handled = true;
         }
 
@@ -241,23 +280,29 @@ public static class TranscriptSelection
             e.Handled = true;   // the release belongs to the range drag, not to the message under the pointer
         }
 
-        private void OnLostCapture(object sender, MouseEventArgs e) => EndDrag();
-
-        private void BeginDrag()
+        private void OnLostCapture(object sender, MouseEventArgs e)
         {
+            // A text control losing capture to this list also bubbles LostMouseCapture through the list.
+            if (_dragging && !ReferenceEquals(e.MouseDevice.Captured, _list)) EndDrag();
+        }
+
+        private bool BeginDrag()
+        {
+            if (!Mouse.Capture(_list, CaptureMode.SubTree)) { _armed = false; return false; }
             _dragging = true;
             _active = true;
             ClearNativeSelections();
-            Mouse.Capture(_list, CaptureMode.SubTree);
             // The range belongs to the list now, so Ctrl+C has to reach the list. Without this the keyboard
             // focus can still be sitting outside the transcript (the composer, a header button) and the copy
             // silently does nothing - which looks exactly like the selection not having worked.
             if (!_list.IsKeyboardFocusWithin) _list.Focus();
             ShowAdorner();
+            return true;
         }
 
-        private void EndDrag()
+        public void EndDrag()
         {
+            _armed = false;
             if (!_dragging) return;
             _dragging = false;
             StopEdgeScroll();
@@ -553,7 +598,7 @@ public static class TranscriptSelection
 
         // ---------- auto-scroll at the edges ----------
 
-        private void UpdateEdgeScroll(Point point)
+        private void UpdateEdgeScroll(Point point, MouseDevice? mouse = null)
         {
             // How far PAST the edge the pointer is, so pushing further scrolls faster - the behaviour every other
             // list drag has, and it removes the need for one coarse step size to serve both "nudge" and "get me
@@ -569,11 +614,9 @@ public static class TranscriptSelection
             _edgeSpeed = EdgeSlowPxPerSec + (EdgeFastPxPerSec - EdgeSlowPxPerSec) * ramp;
             if (_edgeTimer is not null) return;
 
-            // Seeded ONCE, from the live offset, at the moment the drag reaches the edge. Every step after this is
-            // ours alone.
             _scroller ??= Scroller();
             if (_scroller is null) return;
-            _edgeTarget = _scroller.VerticalOffset;
+            _edgeLastTick = System.Diagnostics.Stopwatch.GetTimestamp();
 
             _edgeTimer = new DispatcherTimer(DispatcherPriority.Input)
             {
@@ -582,13 +625,19 @@ public static class TranscriptSelection
             _edgeTimer.Tick += (_, _) =>
             {
                 if (!_dragging || _edgeDirection == 0 || _scroller is null) { StopEdgeScroll(); return; }
+                if (mouse is not null && (mouse.LeftButton != MouseButtonState.Pressed || !ReferenceEquals(mouse.Captured, _list)))
+                {
+                    EndDrag();
+                    return;
+                }
 
-                _edgeTarget += _edgeDirection * _edgeSpeed * (EdgeTickMs / 1000.0);
-                // Clamped against the CURRENT extent, which is the one thing worth re-reading: it grows as the
-                // panel realises more, and a target sailing past the end would sit there doing nothing while the
-                // list quietly grew underneath it.
-                _edgeTarget = Math.Clamp(_edgeTarget, 0, Math.Max(0, _scroller.ScrollableHeight));
-                _scroller.ScrollToVerticalOffset(_edgeTarget);
+                // From where the transcript is now, never from a number remembered earlier (see the note above), and
+                // by the time that actually passed, so a busy UI thread slows the frames, not the scroll.
+                var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                var elapsed = Math.Min(System.Diagnostics.Stopwatch.GetElapsedTime(_edgeLastTick, now).TotalSeconds, EdgeMaxStepSeconds);
+                _edgeLastTick = now;
+                var target = _scroller.VerticalOffset + _edgeDirection * _edgeSpeed * elapsed;
+                _scroller.ScrollToVerticalOffset(Math.Clamp(target, 0, Math.Max(0, _scroller.ScrollableHeight)));
                 // Nothing is posted here: the row under the pointer is re-resolved by OnScrollChanged, which
                 // fires exactly when the scroll has actually been laid out.
             };

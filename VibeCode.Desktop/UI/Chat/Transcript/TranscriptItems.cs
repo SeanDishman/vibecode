@@ -580,19 +580,37 @@ public sealed class TextItem : ItemVm
         }
         StopFlush();
         _published = DateTime.UtcNow;
-        var next = Snapshot();
+        var next = Snapshot(out var visualizations);
+        if (!visualizations.SequenceEqual(_visualizations))
+        {
+            _visualizations = visualizations;
+            Raise(nameof(Visualizations));
+            Raise(nameof(HasVisualizations));
+        }
         if (next == _render) return;
         _render = next;
         Raise(nameof(RenderText));
     }
 
+    private IReadOnlyList<VisualizationReference> _visualizations = [];
+
+    /// <summary>Visualizations this reply pointed at with Codex's <c>visualize</c> content reference. The reference is
+    /// lifted out of <see cref="RenderText"/> (it is private-use delimiters around JSON, meant for the host) and shown
+    /// as a card that opens the visualization; <see cref="Text"/> keeps it.</summary>
+    public IReadOnlyList<VisualizationReference> Visualizations => _visualizations;
+    public bool HasVisualizations => _visualizations.Count > 0;
+
     // Closing an unterminated fence keeps a half-streamed code block rendering as code instead of leaking its
     // source into the prose; it is dropped again as soon as the model writes the real closing fence.
-    private string Snapshot()
+    private string Snapshot(out IReadOnlyList<VisualizationReference> visualizations)
     {
+        // First, so a goal marker behind the reference is still the text's last line when it is stripped below.
+        var text = _streaming
+            ? VisualizationContent.ExtractStreaming(_text, out visualizations)
+            : VisualizationContent.Extract(_text, out visualizations);
         // Never while streaming: a half-written block does not parse, so the text would reflow the moment its
         // terminator arrived. The flag is only set once the turn has ended anyway.
-        var text = _hiddenVerbs.Count > 0 && !_streaming ? AgentDirectiveParser.Strip(_text, _hiddenVerbs) : _text;
+        text = _hiddenVerbs.Count > 0 && !_streaming ? AgentDirectiveParser.Strip(text, _hiddenVerbs) : text;
         if (!_streaming && _hiddenGoalStatus is { } marker)
             text = GoalPolicy.StripTrailingMarker(text, marker);
         return !_streaming ? text : IsFenceOpen(text) ? text + Cursor + "\n```" : text + Cursor;
@@ -631,8 +649,11 @@ public sealed class ThinkingItem : ItemVm
 {
     private string _text = "";
     private bool _streaming;
+    private bool _expanded;
     private List<ThinkingItem>? _folded;   // later blocks shown in this row, oldest first
     private ThinkingItem? _row;            // on a folded block: the row that shows it
+
+    public bool Expanded { get => _expanded; set => Set(ref _expanded, value); }
 
     /// <summary>What the row shows: this block, then each block folded into it, a blank line apart. Setting it -
     /// like <see cref="Append"/> and setting <see cref="Streaming"/> - changes this block alone, so the ingest code
@@ -1027,6 +1048,7 @@ public sealed partial class ToolItem : ItemVm
     /// <summary>Raw request details needed by compact rows whose dedicated body would otherwise be empty.</summary>
     public string CompactFallbackInput => IsFileLookup || Name == "NotebookEdit" || Name == "WebFetch"
         || Name.StartsWith("mcp__", StringComparison.Ordinal) || Name.StartsWith("mcp_", StringComparison.Ordinal)
+        || BridgeToolPresentation.IsTaskActivity(Name, Input)
         ? Trunc(InputPretty, 6000)
         : "";
     /// <summary>Caption for the exact Codex web action shown inside the expanded tool card.</summary>
@@ -1140,9 +1162,9 @@ public sealed partial class ToolItem : ItemVm
 }
 
 /// <summary>
-/// A presentation-only run of consecutive shell calls, file lookups, edits, or web/MCP activity. The real <see cref="ToolItem"/> instances stay
+/// A presentation-only run of related tools. The real <see cref="ToolItem"/> instances stay
 /// separate so each id still receives its own result/error and compact mode can expose a second-level detail row.
-/// With compact mode off the template renders <see cref="Tools"/> as ordinary cards, preserving the full feed.
+/// With compact mode off the template renders <see cref="Rows"/> in their original order.
 /// </summary>
 public sealed class CompactToolGroupItem : ItemVm
 {
@@ -1150,9 +1172,11 @@ public sealed class CompactToolGroupItem : ItemVm
     public const string BrowseKind = "browse";
     public const string EditKind = "edit";
     public const string WebKind = "web";
+    public const string TaskKind = "task";
 
     private bool _expanded;
     private bool _compactEnabled;
+    private ObservableCollection<ItemVm>? _rowsWithThoughts;
 
     public CompactToolGroupItem(string kind, bool compactEnabled)
     {
@@ -1162,6 +1186,9 @@ public sealed class CompactToolGroupItem : ItemVm
 
     public string Kind { get; }
     public ObservableCollection<ToolItem> Tools { get; } = new();
+    public IEnumerable<ItemVm> Rows => _rowsWithThoughts is null ? Tools : _rowsWithThoughts;
+    internal bool HasStreamingThought => _rowsWithThoughts?.Any(row => row is ThinkingItem { Streaming: true }) == true;
+    internal bool HasExpandedThought => _rowsWithThoughts?.Any(row => row is ThinkingItem { Expanded: true }) == true;
     public bool Expanded { get => _expanded; set => Set(ref _expanded, value); }
     public bool CompactEnabled
     {
@@ -1180,6 +1207,7 @@ public sealed class CompactToolGroupItem : ItemVm
         BashKind => Tools.Count > 0 && Tools.All(t => t.Name == "PowerShell") ? "PowerShell" : "Bash",
         BrowseKind => Tools.Count > 0 && Tools.All(t => t.Name == "Read") ? "Read" : "Files",
         EditKind => "Edit",
+        TaskKind => "Task activity",
         WebKind => "Web / MCP",
         _ => "Activity",
     };
@@ -1198,7 +1226,7 @@ public sealed class CompactToolGroupItem : ItemVm
             .Select(kind => (Count: Tools.Count(t => t.Name == kind.Item1), Label: kind.Item2))
             .Where(kind => kind.Count > 0).Select(kind => $"{kind.Count} {kind.Label}{(kind.Count == 1 ? "" : kind.Label.EndsWith("search") ? "es" : "s")}")),
         EditKind => $"{Tools.Count} edit{(Tools.Count == 1 ? "" : "s")}",
-        WebKind => $"{Tools.Count} action{(Tools.Count == 1 ? "" : "s")}",
+        WebKind or TaskKind => $"{Tools.Count} action{(Tools.Count == 1 ? "" : "s")}",
         _ => $"{Tools.Count} item{(Tools.Count == 1 ? "" : "s")}",
     };
     public int SuccessCount => Tools.Count(t => t.Status == "done" && !t.IsError);
@@ -1216,14 +1244,42 @@ public sealed class CompactToolGroupItem : ItemVm
     public int Removed => Tools.Sum(t => t.Removed);
     public bool HasDiffStat => Kind == EditKind && (Added > 0 || Removed > 0);
 
-    public void Add(ToolItem tool)
+    public void Add(ToolItem tool) => Add(tool, null);
+
+    internal void Add(ToolItem tool, ThinkingItem? precedingThought)
     {
+        if (precedingThought is not null)
+        {
+            if (_rowsWithThoughts is null)
+            {
+                _rowsWithThoughts = new(Tools);
+                Raise(nameof(Rows));
+            }
+            _rowsWithThoughts.Add(precedingThought);
+        }
+        _rowsWithThoughts?.Add(tool);
         Tools.Add(tool);
         tool.PropertyChanged += OnToolChanged;
         RaiseGroupState();
         Raise(nameof(UseCompactDisplay));
         Raise(nameof(CountText));
         Raise(nameof(Name));
+    }
+
+    internal void AppendGroup(CompactToolGroupItem following)
+    {
+        ThinkingItem? precedingThought = null;
+        foreach (var row in following.Rows)
+        {
+            if (row is ThinkingItem thought) precedingThought = thought;
+            else if (row is ToolItem tool)
+            {
+                tool.PropertyChanged -= following.OnToolChanged;
+                Add(tool, precedingThought);
+                precedingThought = null;
+            }
+        }
+        if (following.Expanded) Expanded = true;
     }
 
     private void OnToolChanged(object? sender, PropertyChangedEventArgs e)
@@ -1253,11 +1309,16 @@ public sealed class CompactToolGroupItem : ItemVm
         Raise(nameof(HasDiffStat));
     }
 
-    public static string? KindFor(string toolName) => toolName switch
+    /// <summary>The group a tool call folds into, or null for a card of its own.
+    /// Web searches, page fetches and unrelated MCP calls each keep their own card.</summary>
+    public static string? KindFor(string toolName) => KindFor(toolName, null);
+
+    internal static string? KindFor(string toolName, JsonNode? input) => toolName switch
     {
         "Bash" or "PowerShell" => BashKind,
         "Read" or "Grep" or "Glob" or "LS" => BrowseKind,
         "Write" or "Edit" or "MultiEdit" or "NotebookEdit" or "CodexEdit" => EditKind,
+        _ when BridgeToolPresentation.IsTaskActivity(toolName, input) => TaskKind,
         "WebSearch" or "WebFetch" => WebKind,
         // A checklist update stands alone, as TodoWrite does, so its progress line is not folded into "Web / MCP".
         _ when BridgeMcpConnection.IsTodoToolCall(toolName, null) => null,

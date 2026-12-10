@@ -7,11 +7,15 @@ public static class CodexModelCatalog
     private static readonly string[] MaxEfforts = ["low", "medium", "high", "xhigh", "max"];
 
     /// <summary>
-    /// Recommended Codex models as of 2026-10-29, then the GPT-5.6 family that is still available
-    /// during the GPT-6 rollout. GPT-6 Luna stops at Max; the others include Ultra.
+    /// Codex lineup as of 2026-11-17. GPT-6.2 Astra and Sol lead the list; the GPT-5.6
+    /// family is no longer offered. GPT-6 Luna stops at Max; the others include Ultra.
     /// </summary>
     public static readonly ModelSpec[] Current =
     [
+        new("gpt-6.2-astra", "GPT-6.2 Astra",
+            "Our most capable model for demanding projects across code, apps, and research.", UltraEfforts),
+        new("gpt-6.2-sol", "GPT-6.2 Sol",
+            "Everyday coding, writing, and work across sources, with more tasks per paid plan than GPT-6.1 Sol.", UltraEfforts),
         new("gpt-6-astra", "GPT-6 Astra",
             "Our most capable model for complex work across code, apps, and research.", UltraEfforts),
         new("gpt-6.1-sol", "GPT-6.1 Sol",
@@ -24,12 +28,6 @@ public static class CodexModelCatalog
         new("gpt-6-luna", "GPT-6 Luna",
             "Most efficient GPT-6 model for focused, high-volume tasks. Reasoning goes up to Max, not Ultra.",
             MaxEfforts),
-        new("gpt-5.6-sol", "GPT Sol 5.6",
-            "Flagship GPT-5.6 agentic coding model. Still available during the GPT-6 rollout.", UltraEfforts),
-        new("gpt-5.6-terra", "GPT-5.6 Terra",
-            "Balanced GPT-5.6 agentic coding model. Still available during the GPT-6 rollout.", UltraEfforts),
-        new("gpt-5.6-luna", "GPT-5.6 Luna",
-            "Fast GPT-5.6 agentic coding model. Still available during the GPT-6 rollout.", MaxEfforts),
     ];
 
     public readonly record struct ModelSpec(string Id, string DisplayName, string Description, string[] EffortLevels);
@@ -53,7 +51,8 @@ public static class CodexModelCatalog
     public static string? WireModel(string? model) => IsLegacyAlias(model) ? null : model?.Trim();
 
     /// <summary>
-    /// Models Codex no longer serves for ChatGPT sign-in. GPT-5.3-Codex-Spark retired on
+    /// Models no longer offered by VibeCode. GPT-5.6 Sol, Terra, and Luna were removed by
+    /// request on 2026-11-17. GPT-5.3-Codex-Spark retired from Codex on
     /// 2026-09-14. GPT-5.5 retires from Codex on
     /// 2026-10-14 and is already withheld. GPT-5.4 and GPT-5.4-mini retired on 2026-08-31.
     /// GPT-5.2 and GPT-5.3-Codex were deprecated before that.
@@ -62,7 +61,10 @@ public static class CodexModelCatalog
     {
         var backend = WireModel(id)?.Trim();
         if (string.IsNullOrWhiteSpace(backend)) return false;
-        return Family(backend, "gpt-5.5")
+        return Family(backend, "gpt-5.6-sol")
+               || Family(backend, "gpt-5.6-terra")
+               || Family(backend, "gpt-5.6-luna")
+               || Family(backend, "gpt-5.5")
                || Family(backend, "gpt-5.4")
                || Family(backend, "gpt-5.3")
                || Family(backend, "gpt-5.2")

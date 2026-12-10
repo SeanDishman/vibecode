@@ -43,6 +43,7 @@ public sealed partial class MainViewModel
     private static void CopyTeamComposer(ChatViewModel source, ChatViewModel target)
     {
         if (string.IsNullOrEmpty(target.Draft)) target.Draft = source.Draft;
+        if (!target.HasNotes) target.Notes = source.Notes;
         foreach (var attachment in source.Attachments)
             if (!target.Attachments.Contains(attachment)) target.Attachments.Add(attachment);
     }

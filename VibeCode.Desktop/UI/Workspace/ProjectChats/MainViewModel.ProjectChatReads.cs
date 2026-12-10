@@ -15,10 +15,11 @@ public sealed partial class MainViewModel
         var requested = args["agent"]?.GetValue<string>();
         var cursor = args["cursor"]?.GetValue<string>();
         var view = args["view"]?.GetValue<string>();
+        var role = args["role"]?.GetValue<string>();
         if (requested is null)
         {
-            if (cursor is not null || view is not null || args["term"] is not null)
-                throw new StatusValidationException("cursor, view and term read one chat: pass agent with them, or omit them all to list the chats in this directory.");
+            if (cursor is not null || view is not null || args["term"] is not null || role is not null)
+                throw new StatusValidationException("cursor, view, term and role read one chat: pass agent with them, or omit them all to list the chats in this directory.");
             return ListProjectChats(caller, peers);
         }
         var target = ResolveProjectChat(caller, peers, requested);
@@ -33,11 +34,11 @@ public sealed partial class MainViewModel
             // Keyed by this directory's room, then by caller, as Bridge snapshots are keyed by their roster's ledger.
             var reader = _peerChatReaders.GetValue(room.Traffic, _ => new()).GetValue(caller, _ => new());
             return reader.Read(target.BridgeAgentId, cursor, Snapshot, DateTimeOffset.UtcNow,
-                scope: "project", tool: BridgeMcpTools.ProjectReadChatToolName);
+                scope: "project", tool: BridgeMcpTools.ProjectReadChatToolName, role: role);
         }
         if (cursor is not null)
             throw new StatusValidationException("cursor pages the full read. Omit it with view, or omit view to keep paging.");
-        var page = BridgeChatViews.Build(view, args["term"]?.GetValue<string>(), Snapshot(), target.RecoveryCheckpoint);
+        var page = BridgeChatViews.Build(view, args["term"]?.GetValue<string>(), Snapshot(), target.RecoveryCheckpoint, role);
         page["scope"] = "project";
         return page;
     }
@@ -61,6 +62,7 @@ public sealed partial class MainViewModel
             }, p, now)).ToArray()),
             ["guidance"] = "Pass one chat's agent_id or message_recipient as agent. view=checkpoint, user_messages, tail or query returns one bounded page; " +
                 "without view the full transcript starts, then keep passing next_cursor as cursor until has_more=false. " +
+                "Add role=user for only the human's messages or role=assistant for only the AI's replies; omit role for the entire chat. " +
                 "Only open ordinary chats in this exact directory are listed. Listing and reading never message or wake anyone.",
         };
     }

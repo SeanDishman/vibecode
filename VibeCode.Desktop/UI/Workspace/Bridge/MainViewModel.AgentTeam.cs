@@ -16,9 +16,7 @@ namespace VibeCode.UI;
 /// </summary>
 public sealed partial class MainViewModel
 {
-    /// <summary>Flip the robot toggle. A live roster shares one switch, so every member's composer agrees. The team
-    /// replaces queuing, so turning it on also turns the extended queue off (pending prompts fold back into the
-    /// ordinary queue, exactly as when the user turns the queue off by hand).</summary>
+    /// <summary>Team mode changes routing. Preserve the chat queue until a team actually starts.</summary>
     public void SetAgentTeamMode(ChatViewModel chat, bool on)
     {
         if (on && !chat.ShowAgentTeamToggle) return;
@@ -30,7 +28,6 @@ public sealed partial class MainViewModel
         foreach (var pane in panes)
         {
             pane.AgentTeamMode = on;
-            if (on && pane.ExtendedQueueEnabled) pane.SetExtendedQueueEnabled(false);
         }
         RequestSave();
     }
@@ -592,6 +589,7 @@ public sealed partial class MainViewModel
     /// </summary>
     public bool TryRunAgentTeamCommand(ChatViewModel chat, string text)
     {
+        if (TryAnnounce(chat, text)) return true;
         if (!chat.AgentTeamMode && !chat.IsAgentTeamMember) return false;
         var isMessage = AgentTeamPolicy.TryParseMessage(text, out var rest);
         var who = "";

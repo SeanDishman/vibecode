@@ -8,6 +8,7 @@ public sealed partial class MainViewModel
 
     public string? TerminalUnavailableReason(ChatViewModel chat)
     {
+        if (!IsChatVisibleInAnonMode(chat)) return "This chat is hidden by Anon mode.";
         if (!AppSettings.Current.TerminalEnabled) return "Enable Vibe Code Terminal in Settings > Developer > CLI first.";
         if (chat.Status == "closed" || !Chats.Contains(chat)) return "This chat is no longer open.";
         if (chat.IsAdvancedBridgeHost || chat.IsBridgeManager || chat.BridgeCoordinatorAgentId is not null)
@@ -45,6 +46,7 @@ public sealed partial class MainViewModel
     /// <summary>A fresh parked team for /new, copying configuration without changing the source chat.</summary>
     public ChatViewModel CreateTerminalTeam(ChatViewModel? source = null, string? cwd = null)
     {
+        if (!IsChatVisibleInAnonMode(source)) source = null;
         var host = new ChatViewModel(cwd ?? source?.Cwd ?? PreferredNewChatCwd,
             title: "Vibe Code Terminal", accountId: source?.AccountId,
             provider: source?.Provider ?? AppSettings.Current.DefaultProvider);

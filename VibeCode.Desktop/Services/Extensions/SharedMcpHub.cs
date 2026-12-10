@@ -357,8 +357,8 @@ internal sealed class SharedMcpServer : IMcpHttpEndpoint
             _process = process;
             _stderr.Clear();
         }
-        _ = Task.Run(() => ReadAsync(process));
-        _ = Task.Run(() => DrainErrorsAsync(process));
+        _ = ProcessOutputReader.Run(() => ReadOutput(process), "shared MCP stdout");
+        _ = ProcessOutputReader.Run(() => DrainErrors(process), "shared MCP stderr");
         return process;
     }
 
@@ -426,16 +426,16 @@ internal sealed class SharedMcpServer : IMcpHttpEndpoint
         }
     }
 
-    private async Task ReadAsync(Process process)
+    private void ReadOutput(Process process)
     {
         try
         {
-            while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (process.StandardOutput.ReadLine() is { } line)
             {
                 JsonObject? message;
                 try { message = JsonNode.Parse(line) as JsonObject; }
                 catch (JsonException) { continue; }   // a stray log line on stdout
-                if (message is not null) await RouteAsync(process, message).ConfigureAwait(false);
+                if (message is not null) RouteAsync(process, message).GetAwaiter().GetResult();
             }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
@@ -533,13 +533,13 @@ internal sealed class SharedMcpServer : IMcpHttpEndpoint
         finally { _write.Release(); }
     }
 
-    private async Task DrainErrorsAsync(Process process)
+    private void DrainErrors(Process process)
     {
         var buffer = new char[1024];
         try
         {
             int read;
-            while ((read = await process.StandardError.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+            while ((read = process.StandardError.Read(buffer)) > 0)
                 lock (_gate)
                 {
                     if (_process != process) continue;

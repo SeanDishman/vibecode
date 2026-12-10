@@ -211,8 +211,8 @@ public static class TextEditMenu
         menu.Items.Add(new MenuItem
         {
             Header = header,
-            Command = command,
             CommandTarget = target,
+            Command = command,
             InputGestureText = gesture,
         });
 

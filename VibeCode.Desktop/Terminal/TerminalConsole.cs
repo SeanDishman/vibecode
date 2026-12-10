@@ -197,6 +197,11 @@ public sealed partial class TerminalConsole
     private void HandleKey(ConsoleKeyInfo key)
     {
         _dirty = true;
+        if (_snapshot.ConversationHidden)
+        {
+            if (key.Key == ConsoleKey.Escape) Send(new("input", "/desktop", ContextId: _snapshot.ContextId));
+            return;
+        }
         if (!_pasting && key.Key == ConsoleKey.F6 && _snapshot.Attachments is not null) { RequestAttachment("pick"); return; }
         if (!_pasting && HandleSpeechKey(key)) return;
         if (!_pasting && HandleControlKey(key)) return;
@@ -366,6 +371,7 @@ public sealed partial class TerminalConsole
 
     private void Draw()
     {
+        if (_snapshot.ConversationHidden) { DrawAnonMode(); return; }
         var width = _width - 1;
         var controlRows = LayoutControls(width);
         var attachmentRows = HasAttachments && _height >= 10 ? 1 : 0;
@@ -489,6 +495,7 @@ public sealed partial class TerminalConsole
         "The current desktop chat supplies the project, provider, model and account.\n\n" +
         "/agents                 Show teammates and their live status\n" +
         "/message <name> <text>  Address an existing teammate (alias: /msg)\n" +
+        "/announce <text>        Interrupt all agents with a message; they carry on\n" +
         "/stop [name]            Stop one agent, or all working agents\n" +
         "/sleep                  Release eligible idle agent processes\n" +
         "/requests               Show pending questions and permissions\n" +

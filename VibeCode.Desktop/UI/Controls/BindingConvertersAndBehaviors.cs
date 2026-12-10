@@ -279,7 +279,7 @@ public static class AutoScroll
             if (!ReferenceEquals(a.OriginalSource, sv)) return;
 
             var layoutChanged = a.ExtentHeightChange != 0 || a.ViewportHeightChange != 0 || a.ViewportWidthChange != 0;
-            stick = ShouldFollowBottom(sv, a, stick, tolerance);
+            stick = ShouldFollowBottom(sv, a, stick, tolerance, items is ListBox dragged && TranscriptSelection.IsDragScrollingUp(dragged));
 
             // Keep following through every estimate refinement, rather than giving up after a fixed number of
             // layout passes. A viewport change (resizing/composer growth) moves the bottom without growing content.
@@ -317,10 +317,17 @@ public static class AutoScroll
         };
     }
 
-    internal static bool ShouldFollowBottom(ScrollViewer sv, ScrollChangedEventArgs change, bool wasFollowing, double tolerance)
+    /// <param name="dragScrollingUp">A selection drag held at the transcript's top edge is scrolling it up right now
+    /// (<see cref="TranscriptSelection.IsDragScrollingUp"/>).</param>
+    internal static bool ShouldFollowBottom(ScrollViewer sv, ScrollChangedEventArgs change, bool wasFollowing, double tolerance,
+        bool dragScrollingUp = false)
     {
         if (HasReadingSelection(sv)) return false;
         if (sv.VerticalOffset >= sv.ScrollableHeight - tolerance) return true;
+        // The drag's own scroll is the reader leaving the bottom, whatever layout correction arrives in the same event.
+        // Scrolling up realizes rows and re-estimates the extent, so the two usually do arrive together - and read as a
+        // correction, that kept "follow" on with the view hundreds of pixels up, ready to be thrown back to the bottom.
+        if (dragScrollingUp && change.VerticalChange < -0.5) return false;
         var layoutChanged = change.ExtentHeightChange != 0 || change.ViewportHeightChange != 0 || change.ViewportWidthChange != 0;
         var bottomChange = change.ExtentHeightChange - change.ViewportHeightChange;
         // Recycling and streaming can adjust both the extent AND offset in one event. Even a negative offset

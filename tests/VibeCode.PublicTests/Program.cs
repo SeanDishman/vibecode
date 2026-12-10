@@ -58,22 +58,22 @@ internal static class Program
     {
         using var codex = new CodexSession(new CodexSessionOptions { Cwd = Environment.CurrentDirectory });
         var rows = JsonNode.Parse("""
-            [{"id":"gpt-5.6-sol","model":"gpt-5.6-sol","displayName":"GPT Sol","isDefault":true,
+            [{"id":"gpt-6.2-sol","model":"gpt-6.2-sol","displayName":"gpt-6.2-sol","isDefault":true,
               "supportedReasoningEfforts":[{"reasoningEffort":"high"}],"serviceTiers":[{"id":"priority"}]},
              {"id":"internal-model","hidden":true}]
             """)!.AsArray();
         typeof(CodexSession).GetMethod("BuildModels", Hidden)!.Invoke(codex, new object[] { rows });
-        var sol = codex.Models.OfType<JsonObject>().Single(row => row["value"]!.GetValue<string>() == "gpt-5.6-sol");
+        var sol = codex.Models.OfType<JsonObject>().Single(row => row["value"]!.GetValue<string>() == "gpt-6.2-sol");
         Require(codex.Models.Count == CodexModelCatalog.Current.Length && codex.Models.Any(row => row!["value"]!.GetValue<string>() == "gpt-6.1-sol"),
             "Codex keeps known normal models when the runtime returns a partial catalog");
         Require(sol["supportsFastMode"]!.GetValue<bool>(), "Codex keeps runtime speed-tier support");
-        Require(sol["displayName"]!.GetValue<string>() == "GPT Sol 5.6", "Codex keeps the Sol product label");
+        Require(sol["displayName"]!.GetValue<string>() == "GPT-6.2 Sol", "Codex supplies the product label when the runtime returns a model ID");
         Require(sol["supportedEffortLevels"]!.AsArray().Count == 1, "Live reasoning options override fallback options");
         Require(codex.Models.All(row => row!["value"]!.GetValue<string>() != "internal-model"), "Hidden internal rows stay out of the menu");
         var partial = JsonNode.Parse("""
             [{"id":"gpt-6-astra","hidden":true,"isDefault":true,
               "supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"ultra"}],"serviceTiers":[]},
-             {"id":"gpt-5.5","hidden":false},{"id":"internal-model","hidden":true}]
+             {"id":"gpt-5.6-sol","hidden":false},{"id":"gpt-5.5","hidden":false},{"id":"internal-model","hidden":true}]
             """)!.AsArray();
         typeof(CodexSession).GetMethod("BuildModels", Hidden)!.Invoke(codex, new object[] { partial });
         var astra = codex.Models.OfType<JsonObject>().Single(row => row["value"]!.GetValue<string>() == "gpt-6-astra");
@@ -82,7 +82,7 @@ internal static class Program
         Require(codex.Models.Count == CodexModelCatalog.Current.Length, "Retired and internal models do not add menu entries");
         typeof(CodexSession).GetMethod("BuildModels", Hidden)!.Invoke(codex, new object?[] { null });
         Require(codex.Models.Any(row => row!["value"]!.GetValue<string>() == "default"), "Empty catalogs retain the provider default");
-        var luna = codex.Models.OfType<JsonObject>().Single(row => row["value"]!.GetValue<string>() == "gpt-5.6-luna");
+        var luna = codex.Models.OfType<JsonObject>().Single(row => row["value"]!.GetValue<string>() == "gpt-6-luna");
         Require(!luna["supportedEffortLevels"]!.AsArray().Any(level => level!.GetValue<string>() == "ultra"), "Fallback reasoning remains model-specific");
         Require(codex.Models.All(row => row!["value"]!.GetValue<string>() != "gpt-5.3-codex-spark"), "Retired models stay out of the fallback catalog");
         Console.WriteLine("PASS: live and fallback provider catalogs, reasoning levels and speed tiers");

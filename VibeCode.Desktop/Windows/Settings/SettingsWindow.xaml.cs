@@ -110,6 +110,7 @@ public partial class SettingsWindow : Window
             AgentMessageDividersToggle.IsChecked = s.ShowAgentMessageDividers;
             NotifyTurnEndToggle.IsChecked = s.NotifyOnTurnEnd;
             NotifyAwaitingInputToggle.IsChecked = s.NotifyOnAwaitingInput;
+            NotificationVolumeSlider.Value = s.NotificationSoundVolume;
             DualMonitorBridgeToggle.IsChecked = s.DualMonitorBridge;
             DualMonitorDoubleSessionsToggle.IsChecked = s.DualMonitorDoubleSessions;
             BridgePeerMessagingToggle.IsChecked = s.BridgePeerMessaging;
@@ -404,6 +405,13 @@ public partial class SettingsWindow : Window
     }
 
     // ---------------- notification sound ----------------
+
+    private void OnNotificationVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_ready) return;
+        AppSettings.Current.NotificationSoundVolume = (int)Math.Round(e.NewValue);
+        AppSettings.Current.Save();
+    }
 
     /// <summary>Fill the picker and select whatever is saved. Also called after a rescan, so it has to
     /// cope with the saved sound having been deleted from the folder in the meantime.</summary>

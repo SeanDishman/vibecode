@@ -862,7 +862,7 @@ public sealed partial class ChatViewModel : Observable
             Raise(nameof(CostText));      // a live turn's estimate is priced using the active model
         }
     }
-    public string? SessionId { get => _sessionId; set { if (Set(ref _sessionId, value)) { Raise(nameof(SessionShort)); Raise(nameof(CanFork)); Raise(nameof(ForkReason)); } } }
+    public string? SessionId { get => _sessionId; set { if (Set(ref _sessionId, value)) { Raise(nameof(SessionShort)); Raise(nameof(CanFork)); Raise(nameof(ForkReason)); OnNotesSessionChanged(); } } }
     public double Cost { get => _cost; set { if (Set(ref _cost, value)) Raise(nameof(CostText)); } }
     public double ThinkingTokens { get => _thinkingTokens; set { if (Set(ref _thinkingTokens, value)) { Raise(nameof(WorkingText)); Raise(nameof(WorkingStatus)); } } }
     /// <summary>Cumulative tokens this whole conversation has burned (all turns). Session-scoped: resets to 0 when the
@@ -1507,6 +1507,7 @@ public sealed partial class ChatViewModel : Observable
         _ultrafastMode &= IsCodex;
         if (_ultrafastMode) _fastMode = false;
         if (IsClaude || IsCodex) Commands.Add(new CommandChoice { Name = "compact", Description = "Compact conversation context" });
+        Commands.Add(new CommandChoice { Name = "announce", Description = "Send a message to every agent in this chat", ArgumentHint = "message" });
         if (IsGlm) _glmAccount = accountId is null ? ApiKeyAccountService.Instance.SelectedFor(GlmPreset.ProviderId)
             : ApiKeyAccountService.Instance.For(GlmPreset.ProviderId).FirstOrDefault(a => a.Id == accountId);
         _model = Provider switch
@@ -1536,6 +1537,7 @@ public sealed partial class ChatViewModel : Observable
                 : IsGlm ? _glmAccount?.Id : null);
         _title = OneLine(title ?? Path.GetFileName(cwd.TrimEnd('\\', '/')));
         if (resume is not null && !fork) _sessionId = resume;
+        LoadNotes();
         if (_sessionId is null) _lastActivityAt = DateTimeOffset.UtcNow;
         if (_sessionId is { } existingSession)
             RestoreChatMetadata(AppSettings.Current.ChatMetadata.GetValueOrDefault(ChatMetadata.Key(Provider, existingSession)));
@@ -2130,7 +2132,7 @@ public sealed partial class ChatViewModel : Observable
         // Extended mode deliberately routes even an idle prompt through the FIFO. That makes the first request and
         // every later request follow the same retry bookkeeping, so a usage-limit failure cannot consume the head and
         // leave only the requests behind it to resume. App-injected Bridge/manager traffic keeps the lightweight queue.
-        var extended = ExtendedQueueEnabled && !IsSystemInjectedPrompt(text)
+        var extended = !AgentTeamMode && ExtendedQueueEnabled && !IsSystemInjectedPrompt(text)
             && !GoalPolicy.TryParseCommand(text, out _);
         if (extended)
         {
@@ -4783,35 +4785,47 @@ public sealed partial class ChatViewModel : Observable
             return;
         }
 
-        // Root transcript: never push content below greyed queued prompts. Subagent
-        // / nested agent children lists have no queue cards, so they can Append freely.
-        var root = ReferenceEquals(container, Items);
-
-        if (item is not ToolItem tool || CompactToolGroupItem.KindFor(tool.Name) is not { } kind)
+        if (item is not ToolItem tool || CompactToolGroupItem.KindFor(tool.Name, tool.Input) is not { } kind)
         {
-            if (root) InsertBeforeQueued(item);
-            else container.Add(item);
+            AppendToContainer(container, item);
             return;
         }
 
-        // Compact groups: attach to the last non-queued item of the same kind.
-        var lastIdx = container.Count - 1;
-        if (root)
+        var pinned = ReferenceEquals(container, Items) ? FirstPinnedIndex() : -1;
+        InsertGroupedTool(container, pinned < 0 ? container.Count : pinned, tool, kind);
+    }
+
+    private CompactToolGroupItem InsertGroupedTool(IList<ItemVm> container, int index, ToolItem tool, string kind)
+    {
+        if (container is TranscriptItems transcript) tool.HistoryTime ??= transcript.HistoryTime;
+        // Fold closed thoughts into the next action. An open thought has a live text control the reader
+        // may be selecting in; reparenting it would remove that control and collapse the passage under them.
+        ThinkingItem? precedingThought = null;
+        if (kind is CompactToolGroupItem.BashKind or CompactToolGroupItem.TaskKind
+            && index > 0 && container[index - 1] is ThinkingItem { Expanded: false } thought)
         {
-            var q = FirstPinnedIndex();
-            lastIdx = q < 0 ? container.Count - 1 : q - 1;
+            precedingThought = thought;
+            container.RemoveAt(--index);
         }
-        if (lastIdx >= 0 && container[lastIdx] is CompactToolGroupItem { Kind: var previousKind } previous
-                            && previousKind == kind)
+        var lastIdx = index - 1;
+        // In an agent team, look past the rows its shared terminal leaves out - a thought between two searches (hidden
+        // while several agents work), a reply that never got any text - so a model that thinks between every tool call
+        // shows one "Files · 6 searches" row instead of three "Files · 2 searches" rows stacked up.
+        if (_isAgentTeamMember)
+            while (lastIdx >= 0 && container[lastIdx] is ThinkingItem { Expanded: false } or TextItem { Streaming: false, HasText: false })
+                lastIdx--;
+        if (lastIdx >= 0 && container[lastIdx] is CompactToolGroupItem previous && previous.Kind == kind
+            // The second task would replace the first action's ordinary card with a collapsed dropdown.
+            && !(previous.CompactEnabled && !previous.UseCompactDisplay && previous.HasExpandedThought))
         {
-            previous.Add(tool);
-            return;
+            previous.Add(tool, precedingThought);
+            return previous;
         }
 
         var group = new CompactToolGroupItem(kind, AppSettings.Current.CompactMode);
-        group.Add(tool);
-        if (root) InsertBeforeQueued(group);
-        else container.Add(group);
+        group.Add(tool, precedingThought);
+        container.Insert(index, group);
+        return group;
     }
 
     /// <summary>The newest row in <paramref name="container"/>, looking past the pinned tail (the live orb and any
@@ -4831,7 +4845,22 @@ public sealed partial class ChatViewModel : Observable
         if (existing is not null)
         {
             tool = existing;
+            var unresolvedWrapper = tool.Name == "use_tool" && !BridgeToolPresentation.IsTaskActivity(tool.Name, tool.Input);
             tool.Input = block["input"] ?? tool.Input;
+            // A streamed tool wrapper can get its identity after other tools already have their cards.
+            // Group it at its original position so neither parallel completions nor a later reply reorder the feed.
+            if (unresolvedWrapper && BridgeToolPresentation.IsTaskActivity(tool.Name, tool.Input)
+                && container.IndexOf(tool) is var index && index >= 0)
+            {
+                container.RemoveAt(index);
+                var following = index < container.Count ? container[index] as CompactToolGroupItem : null;
+                var group = InsertGroupedTool(container, index, tool, CompactToolGroupItem.TaskKind);
+                if (following is { Kind: CompactToolGroupItem.TaskKind, Expanded: false, HasExpandedThought: false })
+                {
+                    container.Remove(following);
+                    group.AppendGroup(following);
+                }
+            }
         }
         else
         {

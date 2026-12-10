@@ -117,7 +117,7 @@ public sealed partial class MainViewModel
             if (cleanup)
             {
                 var protectedIds = Chats.Concat(LiveBridges().SelectMany(b => b.Panes))
-                    .Where(c => c.ChatListIsWorking || c.IsLocked || !string.IsNullOrWhiteSpace(c.Draft))
+                    .Where(c => c.ChatListIsWorking || c.IsLocked || !string.IsNullOrWhiteSpace(c.Draft) || c.HasNotes)
                     .Select(c => c.SessionId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var expired = ChatHistoryRetention.Apply(settings, _catalogChats, DateTimeOffset.UtcNow, protectedIds);
                 foreach (var chat in Chats.Where(c => c.SessionId is { } id && expired.Contains(id)).ToArray())
@@ -129,9 +129,20 @@ public sealed partial class MainViewModel
                 settings.Save();
                 RefreshResumableBridges();
             }
-            Projects.Clear();
-            RecentSessions.Clear();
-            foreach (var project in projects)
+            RebuildHistoryLists();
+        }
+        catch (Exception error) { CrashLog.Write(error, "ChatHistoryCleanup"); }
+        finally { _historyScanGate.Release(); }
+    }
+
+    private void RebuildHistoryLists()
+    {
+        Projects.Clear();
+        RecentSessions.Clear();
+        if (!IsAnonMode)
+        {
+            var settings = AppSettings.Current;
+            foreach (var project in _catalogProjects)
             {
                 var sessions = project.Sessions.Where(KeepHistoryChat).OrderByDescending(s => ChatHistoryRetention.LastReply(s, settings)).ToList();
                 if (sessions.Count == 0) continue;
@@ -141,11 +152,9 @@ public sealed partial class MainViewModel
             }
             foreach (var session in _catalogChats.Where(KeepHistoryChat).OrderByDescending(s => ChatHistoryRetention.LastReply(s, settings)).Take(10))
                 RecentSessions.Add(WithChatTitle(session));
-            RefreshRecentProjects();
-            RefreshSidebarChats();
-            Raise(nameof(HiddenCount));
         }
-        catch (Exception error) { CrashLog.Write(error, "ChatHistoryCleanup"); }
-        finally { _historyScanGate.Release(); }
+        RefreshRecentProjects();
+        RefreshSidebarChats();
+        Raise(nameof(HiddenCount));
     }
 }

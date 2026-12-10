@@ -790,6 +790,7 @@ public partial class MainWindow : Window
 
     private void OnMainViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.IsAnonMode)) ApplyAnonModePresentation();
         var surfaceChanged = e.PropertyName is nameof(MainViewModel.ActiveChat)
             or nameof(MainViewModel.SecondaryActiveChat)
             or nameof(MainViewModel.ShowBridge)
@@ -1288,6 +1289,7 @@ public partial class MainWindow : Window
 
     private void OnOpenBrain(object sender, RoutedEventArgs e)
     {
+        if (_vm.IsAnonMode) return;
         e.Handled = true;
         if (!AppSettings.Current.SecondBrainEnabled) { ShowSettingsDialog("Extensions"); return; }
         MemoryMapWindow.Open(this);
@@ -1311,6 +1313,7 @@ public partial class MainWindow : Window
             {
                 Owner = this,
             };
+            dialog.InitializeAnonModeSettings(_vm);
             if (category is not null) dialog.SelectCategory(category);
             dialog.ShowDialog();
         }
@@ -1819,7 +1822,7 @@ public partial class MainWindow : Window
             {
                 _chatScrollPending = false;
                 // A reader can scroll upward between incoming output and this queued callback.
-                if (_stickToBottom && _wired?.IsLoadingHistory != true) ScrollMsgToBottom();
+                if (_stickToBottom && _wired?.IsLoadingHistory != true) ScrollMsgToBottom(following: true);
             }, System.Windows.Threading.DispatcherPriority.Background);
         }
     }
@@ -1831,8 +1834,12 @@ public partial class MainWindow : Window
         // Nested markdown/code viewers also bubble this event. Their offsets cannot change whether the main
         // transcript follows new output or preserves a reader's position.
         if (e.OriginalSource is not ScrollViewer scroll || !ReferenceEquals(scroll, FindScrollViewer(MsgList))) return;
-        _stickToBottom = AutoScroll.ShouldFollowBottom(scroll, e, _stickToBottom, 120);
-        if (_stickToBottom && scroll.VerticalOffset < scroll.ScrollableHeight - 0.5 &&
+        _stickToBottom = AutoScroll.ShouldFollowBottom(scroll, e, _stickToBottom, 120, TranscriptSelection.IsDragScrollingUp(MsgList));
+        // Never while the user is selecting. A drag held at the top edge scrolls the transcript up itself; pinning the
+        // bottom under it threw the view back down every time the reply grew or a row was measured, the drag scrolled it
+        // up again, and the two took turns until a mouse wheel finally said the reader had left the bottom. The Bridge
+        // panes' AutoScroll already holds still for a selection; this transcript has its own rule and did not.
+        if (_stickToBottom && !TranscriptSelection.IsSelecting(MsgList) && scroll.VerticalOffset < scroll.ScrollableHeight - 0.5 &&
             (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0 || e.ViewportWidthChange != 0))
             scroll.ScrollToBottom();
     }
@@ -1840,11 +1847,14 @@ public partial class MainWindow : Window
     // Scroll the virtualized message list to the very bottom. The ScrollViewer is inside MsgList's template, so we
     // walk the visual tree for it; if the template isn't realized yet (first layout), fall back to bringing the last
     // item into view so a freshly-opened chat still lands at the newest message.
-    private void ScrollMsgToBottom()
+    /// <param name="following">Following new output, rather than answering something the user just did (sending a
+    /// prompt, opening the chat). Output never moves the transcript under a selection; the user's own action still does.</param>
+    private void ScrollMsgToBottom(bool following = false)
     {
         var sv = FindScrollViewer(MsgList);
         if (sv is not null)
         {
+            if (following && TranscriptSelection.IsSelecting(MsgList)) return;
             if (!AutoScroll.HasReadingSelection(sv)) sv.ScrollToBottom();
         }
         else if (MsgList.Items.Count > 0) MsgList.ScrollIntoView(MsgList.Items[MsgList.Items.Count - 1]);
@@ -2242,6 +2252,12 @@ public partial class MainWindow : Window
     }
 
     private static T? Ctx<T>(object sender) where T : class => (sender as FrameworkElement)?.DataContext as T;
+
+    /// <summary>A reply's visualization card: open the visualization it refers to.</summary>
+    private void OnOpenVisualization(object sender, RoutedEventArgs e)
+    {
+        if (Ctx<VisualizationReference>(sender) is { } visualization) VisualizationWindow.Open(visualization, this);
+    }
 
     // ---------- home / sidebar ----------
 
@@ -2699,6 +2715,7 @@ public partial class MainWindow : Window
 
     private void OnResumeSession(object sender, RoutedEventArgs e)
     {
+        if (_vm.IsAnonMode) return;
         if (Ctx<SessionEntry>(sender) is { } session) ResumeSessionForWindow(session);
     }
 
@@ -4667,14 +4684,6 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
-        // Ctrl+V with an image on the clipboard stages it on this pane (text paste still works normally).
-        // A read-only TextBox still raises PreviewKeyDown, so Enter/paste/history would all still reach a locked
-        // worker's session. Esc (interrupt) stays available above: stopping a runaway agent is not "input".
-        if (e.Key == Key.V && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control && TryPasteImage(vm))
-        {
-            e.Handled = true;
-            return;
-        }
         if (sender is TextBox bridgeInput && TryNavigatePromptHistory(bridgeInput, vm, e.Key, text => vm.Draft = text))
         {
             e.Handled = true;
@@ -4738,13 +4747,6 @@ public partial class MainWindow : Window
 
     private void OnInputKeyDown(object sender, KeyEventArgs e)
     {
-        // Ctrl+V with an image on the clipboard becomes an attachment (text paste still works normally).
-        if (e.Key == Key.V && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
-            && ActiveChatForWindow is { } chat && TryPasteImage(chat))
-        {
-            e.Handled = true;
-            return;
-        }
         if (sender is TextBox slashInput && HandleSlashKey(slashInput, e)) return;
         if (ActiveChatForWindow is { } activeChat
             && sender is TextBox input
@@ -5193,14 +5195,57 @@ public partial class MainWindow : Window
     /// Text already typed in the composer is deliberately left alone. The routed paste event also covers the context
     /// menu, so main and Bridge composers behave the same regardless of how Paste was invoked.
     /// </summary>
+    internal Func<bool> ComposerClipboardHasImage { get; set; } = Clipboard.ContainsImage;
+    internal Func<BitmapSource?> ReadComposerClipboardImage { get; set; } = Clipboard.GetImage;
+
+    private ChatViewModel? ComposerChat(TextBox box) =>
+        ReferenceEquals(box, InputBox) ? ComposerChat() : box.DataContext as ChatViewModel;
+
+    // The editing menu and Ctrl+V both target this command. TextBox only enables it for text.
+    private void OnComposerCanExecute(object sender, CanExecuteRoutedEventArgs e)
+    {
+        if (e.Command != ApplicationCommands.Paste || sender is not TextBox { IsEnabled: true, IsReadOnly: false } box
+            || ComposerChat(box) is null) return;
+        try
+        {
+            if (!ComposerClipboardHasImage()) return;
+        }
+        catch (ExternalException) { return; } // Clipboard ownership can change while the menu opens.
+        e.CanExecute = true;
+        e.Handled = true;
+    }
+
+    private void OnComposerExecuted(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (e.Command != ApplicationCommands.Paste || sender is not TextBox { IsEnabled: true, IsReadOnly: false } box
+            || ComposerChat(box) is not { } chat) return;
+        Attachment attachment;
+        try
+        {
+            if (!ComposerClipboardHasImage() || ReadComposerClipboardImage() is not { } image) return;
+            attachment = LoadClipboardImage(image, preview: true);
+        }
+        catch
+        {
+            // A stale or unreadable bitmap may still have an ordinary text representation.
+            return;
+        }
+        chat.Attachments.Add(attachment);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Keep a large paste out of the editable prompt while staging that pasted portion as a readable text attachment.
+    /// Text already typed in the composer is deliberately left alone. The routed paste event also covers the context
+    /// menu, so main and Bridge composers behave the same regardless of how Paste was invoked.
+    /// </summary>
     private void OnComposerPasting(object sender, DataObjectPastingEventArgs e)
     {
         if (sender is not TextBox box || !TryGetPastedText(e.SourceDataObject, out var pastedText)
             || pastedText.Length <= LongPasteAttachmentThreshold)
             return;
 
-        var chat = ReferenceEquals(box, InputBox) ? ActiveChatForWindow : box.DataContext as ChatViewModel;
-        if (chat is null) return;
+        if (ComposerChat(box) is not { } chat) return;
 
         var fileName = NextPastedTextFileName(chat.Attachments);
         chat.Attachments.Add(new Attachment
@@ -5377,10 +5422,15 @@ public partial class MainWindow : Window
         return new Attachment { Kind = "text", FileName = name, Text = File.ReadAllText(path) };
     }
 
-    internal static Attachment LoadClipboardImage(BitmapSource image) => new()
+    internal static Attachment LoadClipboardImage(BitmapSource image, bool preview = false)
     {
-        Kind = "image", FileName = "pasted-image.png", MediaType = "image/png", Data = PngFromBitmap(image),
-    };
+        var png = PngFromBitmap(image);
+        return new Attachment
+        {
+            Kind = "image", FileName = "pasted-image.png", MediaType = "image/png",
+            Data = png, Preview = preview ? LoadThumb(png) : null,
+        };
+    }
 
     // A transient status line above the main composer (dictation feedback, attachment errors). This used to write to
     // CwdHint, which lives on the HOME card — invisible once a chat is open, so every message was lost. An empty
@@ -5519,8 +5569,16 @@ public partial class MainWindow : Window
     private void OnModelChecked(object sender, RoutedEventArgs e)
     {
         ActiveChatForWindow?.RefreshModelPicker();
+        PopupListFit.Fit(ModelPopup);
         ModelPopup.IsOpen = true;
     }
+    private void OnPaneModelPopupOpened(object sender, EventArgs e)
+    {
+        if (sender is not Popup popup) return;
+        (popup.DataContext as ChatViewModel)?.RefreshModelPicker();
+        PopupListFit.Fit(popup);
+    }
+
     private void OnModelUnchecked(object sender, RoutedEventArgs e) => ModelPopup.IsOpen = false;
 
     private void OnModePick(object sender, RoutedEventArgs e)

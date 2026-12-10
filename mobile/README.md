@@ -36,4 +36,11 @@ keyAlias=your-key-alias
 keyPassword=your-local-password
 ```
 
-Then run `gradlew.bat :app:assembleRelease` in `VibeCodeMobile`. Without that local signing configuration, the release APK is unsigned and serves as a template for the desktop packager. Never commit signing keys or generated enrollment data.
+After running the template build once, use its cached Gradle distribution from the repository root.
+
+```powershell
+$gradle = Get-Item artifacts/gradle/gradle-*/bin/gradle.bat | Select-Object -First 1
+& $gradle.FullName -p mobile/VibeCodeMobile :app:assembleRelease
+```
+
+The Android project also supports an installed Gradle matching `gradle/wrapper/gradle-wrapper.properties`. Running `gradle wrapper` from `mobile/VibeCodeMobile` generates the local JAR for the standard `gradlew` launchers. Signing keys and personalized enrollment data belong outside Git.

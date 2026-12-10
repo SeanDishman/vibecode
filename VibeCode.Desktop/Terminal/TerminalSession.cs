@@ -132,7 +132,7 @@ public sealed partial class TerminalSession : IDisposable
                 }
                 if (packet.Type == "dictation")
                 {
-                    await _dispatcher.InvokeAsync(() => _dictation.Handle(packet.Text));
+                    await _dispatcher.InvokeAsync(() => { if (_model.IsChatVisibleInAnonMode(Host)) _dictation.Handle(packet.Text); });
                     continue;
                 }
                 if (packet.Type == "configure")
@@ -165,6 +165,7 @@ public sealed partial class TerminalSession : IDisposable
         try
         {
             if (text.Equals("/desktop", StringComparison.OrdinalIgnoreCase)) { DesktopRequested?.Invoke(); return new("ack", "Desktop opened. Agents keep running."); }
+            if (!_model.IsChatVisibleInAnonMode(Host)) return new("ack", "This conversation is hidden. Open /desktop to start a new chat or turn off Anon mode.", false);
             if (text.Equals("/new", StringComparison.OrdinalIgnoreCase))
             {
                 var launch = _launchConfiguration;
@@ -180,6 +181,8 @@ public sealed partial class TerminalSession : IDisposable
             }
             if (Host.Attachments.Count > 0 && AgentTeamPolicy.TryParseMessage(text, out _))
                 return new("ack", "/message and /msg send text only. Send a new prompt with these files, or remove them first. Your draft is kept.", false);
+            if (Host.Attachments.Count > 0 && AnnouncePolicy.TryParse(text, out _))
+                return new("ack", "/announce sends text only. Remove the attachments to send this announcement. Your draft is kept.", false);
             if (_model.TryRunTerminalTeamCommand(Host, text)) return new("ack");
             if (text.StartsWith('/')) return new("ack", "Unknown command. Use /help, or /message <agent> <text> to address a teammate.", false);
             var attachments = Host.Attachments.ToArray();
@@ -241,6 +244,10 @@ public sealed partial class TerminalSession : IDisposable
 
     public TerminalPacket Snapshot()
     {
+        if (!_model.IsChatVisibleInAnonMode(Host))
+            return new("snapshot", "Existing conversation hidden by Anon mode. Press Esc to open the desktop.",
+                Agents: [], Rows: [], Project: "Anon mode", ContextId: Host.BridgeAgentId,
+                Attachments: [], ConversationHidden: true);
         var roster = _model.TerminalTeamRoster(Host);
         var agents = roster.Select(a => new TerminalAgent(a.AgentTeamNumber,
             a.BridgeTerminalIdentity, a.AgentDisplay, a.ChosenModel ?? "default", a.IsWaitingForAgentTeamPrompt ? "ready" : a.IsIdleAsleep ? "sleeping" : a.Status)).ToArray();
@@ -285,13 +292,21 @@ public sealed partial class TerminalSession : IDisposable
         return row with { Text = limit < suffix.Length ? row.Text[..limit] : row.Text[..(limit - suffix.Length)] + suffix };
     }
 
+    private static string TerminalReply(TextItem reply)
+    {
+        var text = VisualizationContent.Extract(reply.Text, out var visualizations);
+        return visualizations.Count == 0
+            ? reply.Text
+            : text + string.Concat(visualizations.Select(v => $"\nVisualization: {v.Title} - open it in /desktop or at {v.Path}"));
+    }
+
     private static TerminalRow Present(ChatViewModel owner, ItemVm item)
     {
         var (kind, text) = item switch
         {
             UserItem user => (user.IsUserPrompt ? "user" : "peer", user.Text +
                 (user.Attachments is { Count: > 0 } ? "\nAttached: " + string.Join(", ", user.Attachments.Select(a => a.FileName)) : "")),
-            TextItem reply => ("reply", reply.Text),
+            TextItem reply => ("reply", TerminalReply(reply)),
             BannerItem banner => (banner.Level is "error" or "auth" ? "error" : "notice", banner.Text),
             PermItem permission => (permission.IsPending ? "request" : "notice", PermissionText(permission)),
             QueuedItem queued => ("notice", "Queued: " + queued.Text),
@@ -347,7 +362,8 @@ public sealed partial class TerminalSession : IDisposable
     private void OnSettingsChanged() => MarkDirty();
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is "IsBridge" or "ShowBridge" or "SecondaryShowBridge" or "BridgePanes" or "SecondaryBridgePanes")
+        if (e.PropertyName == nameof(MainViewModel.IsAnonMode) && !_model.IsChatVisibleInAnonMode(Host)) _dictation.Handle("cancel");
+        if (e.PropertyName is "IsAnonMode" or "IsBridge" or "ShowBridge" or "SecondaryShowBridge" or "BridgePanes" or "SecondaryBridgePanes")
         { _bindingsDirty = true; MarkDirty(); }
     }
 

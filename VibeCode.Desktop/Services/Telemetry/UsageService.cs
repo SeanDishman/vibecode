@@ -83,6 +83,10 @@ public sealed class UsageService : Observable
     private readonly object _gate = new();
     private bool _fetching;
     private bool _pendingForce;
+    /// <summary>Quick retries after a check that came back empty for a passing reason (a slow or timed-out CLI, an
+    /// unreadable answer). Without them the panel sat on "No usage info" until the next routine refresh, minutes later.</summary>
+    internal static readonly TimeSpan[] TransientRetryDelays = [TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(90)];
+    private int _transientRetries;
 
     private string _summary = "";
     private string _detail = "Loading subscription usage…";
@@ -158,7 +162,7 @@ public sealed class UsageService : Observable
         }
         catch (Exception ex)
         {
-            Post(new Parsed { Detail = $"Couldn't load usage: {ex.Message}" });
+            Post(new Parsed { Detail = $"Couldn't load usage: {ex.Message}", Transient = true });
         }
         finally
         {
@@ -221,6 +225,8 @@ public sealed class UsageService : Observable
 
     private sealed class Parsed
     {
+        /// <summary>No numbers this time for a reason that should pass by itself, as opposed to a login problem.</summary>
+        public bool Transient;
         public string Summary = "";
         public string Detail = "";
         public string Plan = "";
@@ -230,7 +236,7 @@ public sealed class UsageService : Observable
     private static Parsed Parse(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
-            return new Parsed { Detail = "No usage info - sign in to Claude Code with a subscription." };
+            return new Parsed { Detail = "No usage came back from Claude Code this time. It checks again by itself, or press Refresh.", Transient = true };
 
         var p = new Parsed { Detail = text };
 
@@ -269,7 +275,11 @@ public sealed class UsageService : Observable
         if (session is not null) parts.Add($"{session.Percent}% session");
         if (week is not null) parts.Add($"{week.Percent}% week");
         p.Summary = string.Join(" · ", parts);
-        if (p.Limits.Count == 0) p.Detail = DescribeEmpty(text);   // never leave the panel with nothing to say
+        if (p.Limits.Count == 0)
+        {
+            p.Detail = DescribeEmpty(text);   // never leave the panel with nothing to say
+            p.Transient = p.Detail == UnreadableUsage;
+        }
         return p;
     }
 
@@ -285,11 +295,40 @@ public sealed class UsageService : Observable
             return "Claude rejected this account's login — re-add it from the account menu.";
         if (Regex.IsMatch(text, @"^\s*Total cost:", RegexOptions.Multiline))
             return "No subscription usage came back for this account — its saved login looks signed out. Re-add it from the account menu.";
-        return "Couldn't read usage from the Claude CLI — try Refresh.";
+        return UnreadableUsage;
     }
 
-    private void Post(Parsed p) => Application.Current?.Dispatcher.BeginInvoke(() =>
+    private const string UnreadableUsage = "Couldn't read usage from the Claude CLI — try Refresh.";
+
+    private void Post(Parsed p)
     {
+        ScheduleTransientRetry(p);
+        Application.Current?.Dispatcher.BeginInvoke(() => Apply(p));
+    }
+
+    /// <summary>A passing failure is checked again soon (see <see cref="TransientRetryDelays"/>); a real answer, good or
+    /// a login problem, ends the retries.</summary>
+    private void ScheduleTransientRetry(Parsed p)
+    {
+        int attempt;
+        lock (_gate)
+        {
+            if (!p.Transient || p.Limits.Count > 0) { _transientRetries = 0; return; }
+            if (_transientRetries >= TransientRetryDelays.Length) return;
+            attempt = _transientRetries++;
+        }
+        _ = Task.Delay(TransientRetryDelays[attempt]).ContinueWith(_ => Refresh(force: true), TaskScheduler.Default);
+    }
+
+    private void Apply(Parsed p)
+    {
+        // A passing failure must not wipe numbers that were already showing: keep them, and keep retrying behind them.
+        if (p.Transient && p.Limits.Count == 0 && Limits.Count > 0)
+        {
+            UpdatedText = $"updated {DateTime.Now:h:mm tt} · retrying";
+            Loading = false;
+            return;
+        }
         Summary = p.Summary;
         Detail = string.IsNullOrWhiteSpace(p.Detail) ? _detail : p.Detail;
         Plan = p.Plan;
@@ -302,5 +341,8 @@ public sealed class UsageService : Observable
         // A failed check still HAPPENED - stamp it, or the card reads as "never ran" and hides that Refresh did work.
         UpdatedText = $"updated {DateTime.Now:h:mm tt}";
         Loading = false;
-    });
+    }
+
+    /// <summary>Test seam: feed one CLI answer through the same path a probe takes.</summary>
+    internal void ApplyProbeTextForTest(string text) => Apply(Parse(text));
 }

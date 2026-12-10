@@ -63,6 +63,7 @@ internal static partial class Program
         finally
         {
             dispatcher.InvokeShutdown();
+            dispatcher.Thread.Join();
             try { Directory.Delete(Root, recursive: true); } catch { /* temp folder; best effort */ }
         }
     }

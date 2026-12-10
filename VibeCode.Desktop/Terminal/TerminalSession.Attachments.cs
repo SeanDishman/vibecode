@@ -51,6 +51,7 @@ public sealed partial class TerminalSession
 
     public async Task<TerminalPacket> HandleAttachmentsAsync(TerminalPacket request)
     {
+        if (!_model.IsChatVisibleInAnonMode(Host)) return new("attachments", "This conversation is hidden by Anon mode.", false, Attachments: []);
         TerminalPacket Reply(string text, bool accepted = true, string type = "attachments") =>
             new(type, text, accepted, ContextId: Host.BridgeAgentId, Attachments: AttachmentSnapshot());
         if (_disposed || request.ContextId != Host.BridgeAgentId) return Reply("The chat changed. Attach the files to the current chat again.", false);

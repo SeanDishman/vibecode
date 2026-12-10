@@ -47,6 +47,8 @@ public static class UsagePalette
         // 0 - Claude frontier
         ["claude-fable-5"] = 0,
         ["claude-mythos-5"] = 0,
+        ["claude-fable-5-2"] = 0,
+        ["claude-mythos-5-2"] = 0,
         ["claude-fable-5-1"] = 0,
         ["claude-mythos-5-1"] = 0,
         // 1 - Claude Opus
@@ -66,8 +68,9 @@ public static class UsagePalette
         // neutral "Other".
         ["claude-haiku-5-5"] = 3,
         ["claude-haiku-4-5"] = 3,
-        // 4 - OpenAI premium tier. Astra ($10/$50) costs 2.5x the $5/$30 pair under it, but colour follows the
-        // entity's tier and not its price, so OpenAI's flagships stay one hue.
+        // 4 - OpenAI premium tier. Colour follows the model's tier, so Astra and Sol keep one hue.
+        ["gpt-6.2-astra"] = 4,
+        ["gpt-6.2-sol"] = 4,
         ["gpt-6-astra"] = 4,
         ["gpt-6.1-sol"] = 4,
         ["gpt-6-sol"] = 4,
@@ -140,8 +143,10 @@ public static class UsagePalette
     private static string? KnownDisplay(string id) => id switch
     {
         "claude-fable-5" => "Fable 5",
+        "claude-fable-5-2" => "Fable 5.2",
         "claude-fable-5-1" => "Fable 5.1",
         "claude-mythos-5" => "Mythos 5",
+        "claude-mythos-5-2" => "Mythos 5.2",
         "claude-mythos-5-1" => "Mythos 5.1",
         "claude-opus-5-5" => "Opus 5.5",
         "claude-opus-5" => "Opus 5",
@@ -155,6 +160,8 @@ public static class UsagePalette
         "claude-sonnet-4-5" => "Sonnet 4.5",
         "claude-haiku-5-5" => "Haiku 5.5",
         "claude-haiku-4-5" => "Haiku 4.5",
+        "gpt-6.2-astra" => "GPT-6.2 Astra",
+        "gpt-6.2-sol" => "GPT-6.2 Sol",
         "gpt-6-astra" => "GPT-6 Astra",
         "gpt-6.1-sol" => "GPT-6.1 Sol",
         "gpt-6.1-terra" => "GPT-6.1 Terra",

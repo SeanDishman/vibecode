@@ -8,6 +8,15 @@ public sealed partial class TerminalConsole
     private int _paintedWidth, _paintedHeight;
     private (int Row, int Column, bool Visible) _paintedCursor;
 
+    private void DrawAnonMode()
+    {
+        var frame = Enumerable.Repeat("\u001b[K", _height).ToList();
+        frame[0] = Green + Fit("VIBE CODE TERMINAL - Anon mode", _width - 1) + "\u001b[K";
+        if (_height > 2) frame[2] = Text + Fit("This conversation is temporarily hidden.", _width - 1) + "\u001b[K";
+        if (_height > 3) frame[3] = Muted + Fit("Press Esc for the desktop to start a new chat or turn Anon mode off.", _width - 1) + "\u001b[K";
+        PaintFrame(frame, 1, 1, false);
+    }
+
     private void PaintFrame(List<string> frame, int cursorRow, int cursorColumn, bool cursorVisible)
     {
         var resized = _paintedWidth != _width || _paintedHeight != _height;

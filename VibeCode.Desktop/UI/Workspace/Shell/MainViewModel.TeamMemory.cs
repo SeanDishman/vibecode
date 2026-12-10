@@ -79,7 +79,7 @@ public sealed partial class MainViewModel
         if (args["cursor"] is not null)
             throw new StatusValidationException("cursor pages the full read. Omit it with view, or omit view to keep paging.");
         var snapshot = BridgeChatMirror.Capture(target, BridgeNumberOf(target), active: true) with { ChatId = id };
-        return BridgeChatViews.Build(view, args["term"]?.GetValue<string>(), snapshot, target.RecoveryCheckpoint);
+        return BridgeChatViews.Build(view, args["term"]?.GetValue<string>(), snapshot, target.RecoveryCheckpoint, args["role"]?.GetValue<string>());
 
         static StatusValidationException ViewTargetNotFound() => new(
             "That agent is not a live member of your Bridge. Use an agent_id or message_recipient from bridge_list_agents.");

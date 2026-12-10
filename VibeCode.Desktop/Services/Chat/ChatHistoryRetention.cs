@@ -46,7 +46,7 @@ public static class ChatHistoryRetention
         {
             if (id is null) return;
             var metadata = settings.ChatMetadata.GetValueOrDefault(ChatMetadata.Key(provider, id));
-            if (metadata?.IsLocked == true) protectedIds.Add(id);
+            if (metadata?.IsLocked == true || ChatNotesStore.Exists(provider, id)) protectedIds.Add(id);
             if (metadata?.LastActivityAt is { } recorded && (when is null || recorded > when)) when = recorded;
             if (when is { } known && (!activity.TryGetValue(id, out var prior) || known > prior)) activity[id] = known;
         }

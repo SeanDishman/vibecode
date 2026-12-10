@@ -172,6 +172,26 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} bridge setup startup and capacity checks. No live model calls.");
                 return 0;
             }
+            if (args.Contains("--announce-only"))
+            {
+                VerifyAnnounceCommand();
+                Console.WriteLine($"PASS: {_checks} announcement checks.");
+                return 0;
+            }
+            if (args.Contains("--notes-only"))
+            {
+                VerifyNotes();
+                VerifyAnonMode();
+                VerifyVisualizationReferences();
+                Console.WriteLine($"PASS: {_checks} chat notes and visualization checks.");
+                return 0;
+            }
+            if (args.Contains("--composer-paste-only"))
+            {
+                VerifyComposerPaste();
+                Console.WriteLine($"PASS: {_checks} composer paste checks.");
+                return 0;
+            }
             if (args.Contains("--shared-composer-only"))
             {
                 VerifySharedUsage();
@@ -377,6 +397,7 @@ internal static partial class Program
                 return 0;
             }
             VerifyBroadcastMessaging();
+            VerifyAnnounceCommand();
             VerifyMessaging();
             VerifyLegacyManagerRemoval();
             VerifyTerminals();
@@ -385,6 +406,10 @@ internal static partial class Program
             VerifySharedActivity();
             VerifyThinkingVisibility();
             VerifySharedUsage();
+            VerifyComposerPaste();
+            VerifyNotes();
+            VerifyAnonMode();
+            VerifyVisualizationReferences();
             VerifyOrchestratorGroups();
             VerifyMessagingRecovery();
             VerifyMailboxRetention();
@@ -655,9 +680,16 @@ internal static partial class Program
         }
         var shell = (MainWindow)typeof(MainWindow).GetConstructors(Flags).Single(c => c.GetParameters().Length == 3)
             .Invoke([vm, null, true]);
+        foreach (var chat in team) chat.Effort = "high";
         CaptureShell(shell, 1600, 950, "bridge-shell-dark-wide.png");
         var sharedPanel = (BridgeSharedTerminal)shell.FindName("BridgeSharedPanel");
         var sharedList = (ListBox)sharedPanel.FindName("SharedTranscript");
+        var effortLabels = Descendants<TextBlock>(sharedPanel)
+            .Where(label => label.Name == "EntryEffort" && label.DataContext is BridgeTranscriptEntry { StartsAgentGroup: true })
+            .ToList();
+        Check("agents with the same reasoning effort each show their own level",
+            effortLabels.Select(label => ((BridgeTranscriptEntry)label.DataContext).Owner).Distinct().Count() >= 2 &&
+            effortLabels.All(label => label.Visibility == Visibility.Visible && label.Text == "effort high"));
         Check("orchestrated shared terminal renders no thinking rows", sharedList.Items.Cast<BridgeTranscriptEntry>()
             .All(entry => entry.Item is not ThinkingItem) && Descendants<ContentControl>(sharedPanel).All(c => c.Content is not ThinkingItem));
         var reviewPickers = Descendants<ComboBox>(sharedPanel).Where(picker => picker.Name == "AgentReviewLevelPicker").ToArray();

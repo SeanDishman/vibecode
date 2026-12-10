@@ -27,6 +27,23 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
+                        <TextBlock Text="{Binding Owner.ModelDisplay}" ToolTip="{Binding Owner.ModelDisplay}"
+                                   FontSize="10" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="EntryEffort" Text="{Binding Owner.EffortDisplay}" FontSize="10" Foreground="{DynamicResource Muted}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding Owner.HasEffort}" Value="False" />
+                                                <Condition Binding="{Binding Owner.Effort}" Value="{x:Null}" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </StackPanel>
                     <!-- The content's owning chat stays in the visual tree for permission, copy and tool handlers. -->
                     <Grid x:Name="EntryBody" Grid.Column="1">

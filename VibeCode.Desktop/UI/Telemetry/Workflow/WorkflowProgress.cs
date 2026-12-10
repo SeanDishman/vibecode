@@ -39,6 +39,7 @@ public sealed class WorkflowAgentVm : Observable
             var lines = new List<string>();
             if (IsRunning && !_ended) lines.Add("Now: " + (_doing.Length > 0 ? _doing : AgentId.Length == 0 ? "Waiting to start" : "Working"));
             else if (_state == "error") lines.Add("Failed");
+            else if (_state == "stopped") lines.Add("Stopped before it finished");
             if (_did.Length > 0) lines.Add("Last: " + _did);
             if (_promptPreview.Length > 0)
             {
@@ -57,7 +58,8 @@ public sealed class WorkflowAgentVm : Observable
     /// </summary>
     public string AgentId { get => _agentId; set { if (Set(ref _agentId, value)) Raise(nameof(HoverText)); } }
 
-    /// <summary>start | done | error — the CLI's own vocabulary, kept verbatim.</summary>
+    /// <summary>start | done | error — the CLI's own vocabulary, kept verbatim — plus stopped, which only this app
+    /// sets: the whole run was stopped or paused before this agent finished, so it returned nothing.</summary>
     public string State
     {
         get => _state;
@@ -77,10 +79,10 @@ public sealed class WorkflowAgentVm : Observable
     public bool HasResult => _resultPreview.Length > 0;
 
     /// <summary>Segoe Fluent glyph: running / finished / failed.</summary>
-    public string Mark => _state switch { "done" => "", "error" => "", _ => "" };
+    public string Mark => _state switch { "done" => "", "error" => "", "stopped" => WorkflowActivity.StoppedGlyph, _ => "" };
 
     /// <summary>Feeds the shared StatusBrushConverter, so an agent row colours like every other status in the app.</summary>
-    public string StatusKey => _state switch { "done" => "done", "error" => "error", _ => "running" };
+    public string StatusKey => _state switch { "done" => "done", "error" => "error", "stopped" => "closed", _ => "running" };
 
     /// <summary>"16.2k tokens · 3 tools · 1.9s" — omits whatever has not happened yet, so a just-started agent
     /// shows nothing rather than a row of zeroes.</summary>
@@ -130,6 +132,7 @@ public sealed class WorkflowRun : Observable
 {
     private string _name = "";
     private string _description = "";
+    private string _endedAs = "";
     private bool _finished;
 
     public ObservableCollection<WorkflowPhaseVm> Phases { get; } = new();
@@ -147,6 +150,13 @@ public sealed class WorkflowRun : Observable
         set { if (Set(ref _finished, value)) Raise(nameof(Headline)); }
     }
 
+    /// <summary>"stopped" or "paused" when the run ended without finishing; empty while it runs or once it completes.</summary>
+    public string EndedAs
+    {
+        get => _endedAs;
+        private set { if (Set(ref _endedAs, value)) Raise(nameof(Headline)); }
+    }
+
     public IEnumerable<WorkflowAgentVm> AllAgents => Phases.SelectMany(p => p.Agents);
     public int AgentCount => AllAgents.Count();
     public int DoneCount => AllAgents.Count(a => a.State is "done" or "error");
@@ -162,10 +172,11 @@ public sealed class WorkflowRun : Observable
             var tokens = AllAgents.Sum(a => a.Tokens);
             var parts = new List<string>
             {
-                _finished || DoneCount == AgentCount
+                _finished && _endedAs.Length == 0 || DoneCount == AgentCount
                     ? $"{AgentCount} agent{(AgentCount == 1 ? "" : "s")}"
                     : $"{DoneCount}/{AgentCount} agents",
             };
+            if (_endedAs.Length > 0) parts.Add(_endedAs);
             if (Phases.Count > 1) parts.Add($"{Phases.Count} phases");
             if (tokens > 0) parts.Add($"{ChatViewModel.FmtTokens(tokens)} tokens");
             if (ErrorCount > 0) parts.Add($"{ErrorCount} failed");
@@ -223,6 +234,20 @@ public sealed class WorkflowRun : Observable
     public void Complete()
     {
         foreach (var agent in AllAgents.Where(a => a.IsRunning)) agent.State = "done";
+        Finished = true;
+        RaiseTotals();
+    }
+
+    /// <summary>The run was stopped (TaskStop, or the CLI's task list) or paused for a later resume. Every agent still
+    /// shown as running stopped with it, without finishing: not "done", because it returned nothing.</summary>
+    public void Stop(bool paused)
+    {
+        foreach (var agent in AllAgents.Where(a => a.IsRunning))
+        {
+            agent.State = "stopped";
+            agent.Ended = true;
+        }
+        EndedAs = paused ? "paused" : "stopped";
         Finished = true;
         RaiseTotals();
     }

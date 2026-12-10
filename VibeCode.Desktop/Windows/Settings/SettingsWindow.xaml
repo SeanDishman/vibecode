@@ -774,6 +774,13 @@
                                     <ComboBox x:Name="NotificationSoundPicker" Margin="6,0,0,0" ItemTemplate="{StaticResource SoundPickerRow}" ItemContainerStyle="{StaticResource SoundPickerOption}" TextSearch.TextPath="Name" SelectionChanged="OnNotificationSoundChanged" AutomationProperties.Name="Notification sound"/>
                                 </StackPanel>
                             </ui:SettingCard>
+                            <ui:SettingCard Glyph="&#xE995;" Title="Notification volume" Keywords="sound audio loudness quieter mute"
+                                            ValueText="{Binding Value, ElementName=NotificationVolumeSlider, StringFormat={}{0:0}%}"
+                                            Description="Adjust the volume of notification sounds and previews.">
+                                <Slider x:Name="NotificationVolumeSlider" Minimum="0" Maximum="100" Value="100" TickFrequency="1"
+                                        SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True"
+                                        ValueChanged="OnNotificationVolumeChanged" AutomationProperties.Name="Notification volume" />
+                            </ui:SettingCard>
                             <ui:SettingCard Glyph="" Title="Your own sounds" Keywords="custom mp3 wav folder import add" Description="Drop MP3 or WAV files into the sounds folder (%APPDATA%\VibeCode\Sounds), then hit Rescan — they join the dropdown above, tagged as yours.">
                                 <StackPanel Orientation="Horizontal">
                                     <Button Style="{StaticResource SettingButton}" Content="Open folder" Click="OnOpenSoundsFolder" AutomationProperties.Name="Open the sounds folder"/>
@@ -1996,6 +2003,14 @@
                         <ui:SettingHeading Title="Developer" Keywords="CLI console terminal agents" />
                         <TextBlock Text="A separate terminal for your coding teams, with the same project and MCP tools. Available agents can take follow-up work."
                                    Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,16" FontSize="13" />
+                        <ui:SettingGroup Header="Privacy">
+                            <ui:SettingCard Title="Anon mode" Glyph="&#xE72E;"
+                                            Keywords="anonymous hide chats privacy"
+                                            Description="Temporarily hide existing chats. Turn this off to restore them. Accounts and settings stay available, and new chats are saved normally.">
+                                <ToggleButton x:Name="AnonModeToggle" Style="{StaticResource Switch}" IsEnabled="False"
+                                              AutomationProperties.Name="Anon mode" />
+                            </ui:SettingCard>
+                        </ui:SettingGroup>
                         <ui:SettingGroup Header="CLI" Description="Your agents, in a separate terminal.">
                             <ui:SettingCard Title="Vibe Code Terminal" Glyph="&#xE756;"
                                             Keywords="CLI console command line black green developer team"

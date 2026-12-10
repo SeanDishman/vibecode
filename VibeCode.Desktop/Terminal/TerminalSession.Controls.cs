@@ -38,6 +38,7 @@ public sealed partial class TerminalSession
 
     public TerminalPacket HandleSetting(TerminalSetting? setting)
     {
+        if (!_model.IsChatVisibleInAnonMode(Host)) return new("settings", "This conversation is hidden by Anon mode.", false);
         var configuration = NextConfiguration();
         var models = ControlModels();
         var model = ControlModel(configuration, models);

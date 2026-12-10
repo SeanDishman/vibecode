@@ -68,6 +68,7 @@ internal static partial class Program
             scroll.ScrollToVerticalOffset(0);
             Pump("reader scrolls up before a queued output-follow callback runs");
             Check(scroll.VerticalOffset < 1, "queued following respects an intervening upward scroll");
+            VerifySelectionDragScroll(shell, list, rows, scroll);
             host.Children.Clear();
             Pump("main chat unloads before shared-terminal checks");
             VerifySharedTerminalScrolling(host, window, shell);

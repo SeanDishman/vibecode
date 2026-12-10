@@ -964,10 +964,52 @@
 
         <DataTemplate DataType="{x:Type ui:TextItem}">
             <Grid Style="{StaticResource Appear}" Margin="0,6" ContextMenu="{StaticResource BlockMenu}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <!-- Bind RenderText, not Text: it is the finished markdown once the block stops and a throttled
                      snapshot (trailing block cursor, unterminated code fence closed) while the message streams, so
                      a long turn reads as markdown live instead of showing its source until the turn ends. -->
-                <ui:MarkdownView Style="{StaticResource MdViewer}" Markdown="{Binding RenderText}"/>
+                <ui:MarkdownView Style="{StaticResource MdViewer}" Markdown="{Binding RenderText}" />
+                <!-- Codex's visualize skill ends a reply with a content reference to the HTML it wrote. RenderText
+                     leaves the reference out; each one becomes this card, which opens the visualization. -->
+                <ItemsControl Grid.Row="1" ItemsSource="{Binding Visualizations}" Focusable="False"
+                              Visibility="{Binding HasVisualizations, Converter={StaticResource ShowIf}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Click="OnOpenVisualization" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                                    HorizontalAlignment="Left" Margin="0,8,0,0" ToolTip="{Binding Path}"
+                                    AutomationProperties.Name="{Binding Title, StringFormat='Open visualization {0}'}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="bd" Background="{StaticResource Bg2}" BorderBrush="{StaticResource BorderSoft}"
+                                                BorderThickness="1" CornerRadius="{StaticResource Rad10}" Padding="12,9">
+                                            <ContentPresenter />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Bg3}" />
+                                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE9D2;" FontFamily="{StaticResource Icons}" FontSize="16"
+                                               Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontSize="12.5" Foreground="{StaticResource Text}" />
+                                        <TextBlock Text="Interactive visualization · click to open" FontSize="10.5"
+                                                   Foreground="{StaticResource Faint}" />
+                                    </StackPanel>
+                                    <TextBlock Text="&#xE8A7;" FontFamily="{StaticResource Icons}" FontSize="12"
+                                               Foreground="{StaticResource Faint}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </Grid>
         </DataTemplate>
 
@@ -975,31 +1017,35 @@
             <StackPanel Style="{StaticResource Appear}" Margin="0,3" ContextMenu="{StaticResource BlockMenu}">
                 <!-- Only a thinking block WITH text is an expander; without text (signature-only / omitted display)
                      IsHitTestVisible=False makes it a static, non-clickable "Thought process" marker. -->
-                <ToggleButton x:Name="thToggle" Style="{StaticResource GhostToggle}" HorizontalAlignment="Left" Padding="6,3" IsHitTestVisible="{Binding HasText}">
+                <ToggleButton x:Name="thToggle" Style="{StaticResource GhostToggle}" HorizontalAlignment="Left" Padding="6,3"
+                              IsChecked="{Binding Expanded, Mode=TwoWay}" IsHitTestVisible="{Binding HasText}">
                     <StackPanel Orientation="Horizontal">
                         <!-- brain: Fluent "Brain Circuit" vector (Segoe MDL2/Fluent fonts have no brain glyph) -->
-                        <Path Width="12" Height="12" Stretch="Uniform" Fill="{StaticResource Faint}" VerticalAlignment="Center" Margin="0,0,7,0" Data="F1 M14.5 2C16.1405 2 17.4964 3.21548 17.7178 4.79492C19.5765 5.08024 21 6.68645 21 8.625C21 9.72785 20.5383 10.7221 19.7988 11.4277C21.1042 12.0863 22 13.4381 22 15V15.25C22 17.2437 20.5412 18.8958 18.6328 19.1992C18.2015 20.8129 16.7319 21.9998 15.0059 22C13.7782 22 12.686 21.4091 12 20.4961C11.314 21.4091 10.2218 22 8.99414 22C7.26809 21.9998 5.79853 20.8129 5.36719 19.1992C3.45883 18.8958 2 17.2437 2 15.25V15C2 13.4384 2.89526 12.0865 4.2002 11.4277C3.46102 10.7221 3 9.7276 3 8.625C3 6.68645 4.42349 5.08024 6.28223 4.79492C6.50358 3.21548 7.85955 2 9.5 2C10.5054 2 11.4038 2.45677 12 3.17383C12.5962 2.45677 13.4946 2 14.5 2ZM9.5 3.5C8.5335 3.5 7.75 4.2835 7.75 5.25V5.5C7.75 5.91421 7.41421 6.25 7 6.25H6.875C5.56332 6.25 4.5 7.31332 4.5 8.625C4.5 9.93668 5.56332 11 6.875 11H7C8.16483 11 9.12286 11.8852 9.23828 13.0195L9.25 13.25V13.6465C9.98275 13.9433 10.5 14.6608 10.5 15.5C10.5 16.6046 9.60457 17.5 8.5 17.5C7.39543 17.5 6.5 16.6046 6.5 15.5C6.5 14.6608 7.01725 13.9433 7.75 13.6465V13.25L7.74609 13.1729C7.70747 12.7949 7.38817 12.5 7 12.5H6C4.61929 12.5 3.5 13.6193 3.5 15V15.25C3.5 16.6307 4.61929 17.75 6 17.75C6.33862 17.7509 6.62814 17.9771 6.71875 18.292L6.74512 18.4316H6.74707C6.85289 19.5956 7.83586 20.4998 8.99414 20.5C10.2385 20.5 11.25 19.4909 11.25 18.25V9.25H10.3535C10.0567 9.98275 9.3392 10.5 8.5 10.5C7.39543 10.5 6.5 9.60457 6.5 8.5C6.5 7.39543 7.39543 6.5 8.5 6.5C9.3392 6.5 10.0567 7.01725 10.3535 7.75H11.25V5.25C11.25 4.2835 10.4665 3.5 9.5 3.5ZM17.7305 12.5C17.5087 12.883 17.1642 13.1847 16.75 13.3525V14.25C16.75 15.4926 15.7426 16.5 14.5 16.5H12.75V18.25C12.75 19.4909 13.7615 20.5 15.0059 20.5C16.1641 20.4998 17.1471 19.5956 17.2529 18.4316H17.2549L17.2812 18.292C17.3719 17.9771 17.6614 17.7509 18 17.75C19.3807 17.75 20.5 16.6307 20.5 15.25V15C20.5 13.6193 19.3807 12.5 18 12.5H17.7305ZM8.5 15C8.22386 15 8 15.2239 8 15.5C8 15.7761 8.22386 16 8.5 16C8.77614 16 9 15.7761 9 15.5C9 15.2239 8.77614 15 8.5 15ZM14.5 3.5C13.5364 3.5 12.7547 4.27876 12.75 5.24121V15H14.5C14.9142 15 15.25 14.6642 15.25 14.25V13.3525C14.5174 13.0557 14 12.3391 14 11.5C14 10.3954 14.8954 9.5 16 9.5C16.8839 9.5 17.6321 10.074 17.8965 10.8691C18.829 10.5486 19.5 9.6663 19.5 8.625C19.5 7.31332 18.4367 6.25 17.125 6.25H17C16.5858 6.25 16.25 5.91421 16.25 5.5V5.25C16.25 4.2835 15.4665 3.5 14.5 3.5ZM16 11C15.7239 11 15.5 11.2239 15.5 11.5C15.5 11.7761 15.7239 12 16 12C16.2761 12 16.5 11.7761 16.5 11.5C16.5 11.2239 16.2761 11 16 11ZM8.5 8C8.22386 8 8 8.22386 8 8.5C8 8.77614 8.22386 9 8.5 9C8.77614 9 9 8.77614 9 8.5C9 8.22386 8.77614 8 8.5 8Z"/>
-                        <TextBlock Text="{Binding Header}" Foreground="{StaticResource Faint}" FontStyle="Italic" FontSize="12"/>
-                        <TextBlock x:Name="chev" Text="" Style="{StaticResource Icon}" FontSize="8" Foreground="{StaticResource Faint}" Margin="7,2,0,0" RenderTransformOrigin=".5,.5" Visibility="{Binding HasText, Converter={StaticResource BoolVis}}">
+                        <Path Width="12" Height="12" Stretch="Uniform" Fill="{StaticResource Faint}"
+                              VerticalAlignment="Center" Margin="0,0,7,0"
+                              Data="F1 M14.5 2C16.1405 2 17.4964 3.21548 17.7178 4.79492C19.5765 5.08024 21 6.68645 21 8.625C21 9.72785 20.5383 10.7221 19.7988 11.4277C21.1042 12.0863 22 13.4381 22 15V15.25C22 17.2437 20.5412 18.8958 18.6328 19.1992C18.2015 20.8129 16.7319 21.9998 15.0059 22C13.7782 22 12.686 21.4091 12 20.4961C11.314 21.4091 10.2218 22 8.99414 22C7.26809 21.9998 5.79853 20.8129 5.36719 19.1992C3.45883 18.8958 2 17.2437 2 15.25V15C2 13.4384 2.89526 12.0865 4.2002 11.4277C3.46102 10.7221 3 9.7276 3 8.625C3 6.68645 4.42349 5.08024 6.28223 4.79492C6.50358 3.21548 7.85955 2 9.5 2C10.5054 2 11.4038 2.45677 12 3.17383C12.5962 2.45677 13.4946 2 14.5 2ZM9.5 3.5C8.5335 3.5 7.75 4.2835 7.75 5.25V5.5C7.75 5.91421 7.41421 6.25 7 6.25H6.875C5.56332 6.25 4.5 7.31332 4.5 8.625C4.5 9.93668 5.56332 11 6.875 11H7C8.16483 11 9.12286 11.8852 9.23828 13.0195L9.25 13.25V13.6465C9.98275 13.9433 10.5 14.6608 10.5 15.5C10.5 16.6046 9.60457 17.5 8.5 17.5C7.39543 17.5 6.5 16.6046 6.5 15.5C6.5 14.6608 7.01725 13.9433 7.75 13.6465V13.25L7.74609 13.1729C7.70747 12.7949 7.38817 12.5 7 12.5H6C4.61929 12.5 3.5 13.6193 3.5 15V15.25C3.5 16.6307 4.61929 17.75 6 17.75C6.33862 17.7509 6.62814 17.9771 6.71875 18.292L6.74512 18.4316H6.74707C6.85289 19.5956 7.83586 20.4998 8.99414 20.5C10.2385 20.5 11.25 19.4909 11.25 18.25V9.25H10.3535C10.0567 9.98275 9.3392 10.5 8.5 10.5C7.39543 10.5 6.5 9.60457 6.5 8.5C6.5 7.39543 7.39543 6.5 8.5 6.5C9.3392 6.5 10.0567 7.01725 10.3535 7.75H11.25V5.25C11.25 4.2835 10.4665 3.5 9.5 3.5ZM17.7305 12.5C17.5087 12.883 17.1642 13.1847 16.75 13.3525V14.25C16.75 15.4926 15.7426 16.5 14.5 16.5H12.75V18.25C12.75 19.4909 13.7615 20.5 15.0059 20.5C16.1641 20.4998 17.1471 19.5956 17.2529 18.4316H17.2549L17.2812 18.292C17.3719 17.9771 17.6614 17.7509 18 17.75C19.3807 17.75 20.5 16.6307 20.5 15.25V15C20.5 13.6193 19.3807 12.5 18 12.5H17.7305ZM8.5 15C8.22386 15 8 15.2239 8 15.5C8 15.7761 8.22386 16 8.5 16C8.77614 16 9 15.7761 9 15.5C9 15.2239 8.77614 15 8.5 15ZM14.5 3.5C13.5364 3.5 12.7547 4.27876 12.75 5.24121V15H14.5C14.9142 15 15.25 14.6642 15.25 14.25V13.3525C14.5174 13.0557 14 12.3391 14 11.5C14 10.3954 14.8954 9.5 16 9.5C16.8839 9.5 17.6321 10.074 17.8965 10.8691C18.829 10.5486 19.5 9.6663 19.5 8.625C19.5 7.31332 18.4367 6.25 17.125 6.25H17C16.5858 6.25 16.25 5.91421 16.25 5.5V5.25C16.25 4.2835 15.4665 3.5 14.5 3.5ZM16 11C15.7239 11 15.5 11.2239 15.5 11.5C15.5 11.7761 15.7239 12 16 12C16.2761 12 16.5 11.7761 16.5 11.5C16.5 11.2239 16.2761 11 16 11ZM8.5 8C8.22386 8 8 8.22386 8 8.5C8 8.77614 8.22386 9 8.5 9C8.77614 9 9 8.77614 9 8.5C9 8.22386 8.77614 8 8.5 8Z" />
+                        <TextBlock Text="{Binding Header}" Foreground="{StaticResource Faint}" FontStyle="Italic" FontSize="12" />
+                        <TextBlock x:Name="chev" Text="&#xE76C;" Style="{StaticResource Icon}" FontSize="8"
+                                   Foreground="{StaticResource Faint}" Margin="7,2,0,0" RenderTransformOrigin=".5,.5"
+                                   Visibility="{Binding HasText, Converter={StaticResource BoolVis}}">
                             <TextBlock.RenderTransform>
-                                <RotateTransform Angle="0"/>
+                                <RotateTransform Angle="0" />
                             </TextBlock.RenderTransform>
                         </TextBlock>
                     </StackPanel>
                 </ToggleButton>
                 <Border BorderBrush="{StaticResource Border}" BorderThickness="2,0,0,0" Margin="8,6,0,2" Padding="14,2">
-                    <!-- Expanded body shows only when the toggle is checked AND there is real reasoning text, so a
-                         recycled (virtualized ListBox) container carrying a stale IsChecked can never flash an empty box. -->
+                    <!-- Expansion belongs to the thought row. A signature-only block has no body to show. -->
                     <Border.Style>
                         <Style TargetType="Border">
-                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Setter Property="Visibility" Value="Collapsed" />
                             <Style.Triggers>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding IsChecked, ElementName=thToggle}" Value="True"/>
-                                        <Condition Binding="{Binding HasText}" Value="True"/>
+                                        <Condition Binding="{Binding IsChecked, ElementName=thToggle}" Value="True" />
+                                        <Condition Binding="{Binding HasText}" Value="True" />
                                     </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Setter Property="Visibility" Value="Visible" />
                                 </MultiDataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -1015,14 +1061,18 @@
                     <DataTrigger.EnterActions>
                         <BeginStoryboard>
                             <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="chev" Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" To="90" Duration="0:0:0.15"/>
+                                <DoubleAnimation Storyboard.TargetName="chev"
+                                                 Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                 To="90" Duration="0:0:0.15" />
                             </Storyboard>
                         </BeginStoryboard>
                     </DataTrigger.EnterActions>
                     <DataTrigger.ExitActions>
                         <BeginStoryboard>
                             <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="chev" Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" To="0" Duration="0:0:0.15"/>
+                                <DoubleAnimation Storyboard.TargetName="chev"
+                                                 Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                 To="0" Duration="0:0:0.15" />
                             </Storyboard>
                         </BeginStoryboard>
                     </DataTrigger.ExitActions>
@@ -1103,6 +1153,9 @@
                                        TextWrapping="NoWrap"
                                        Visibility="{Binding HasLineRange, Converter={StaticResource BoolVis}}"
                                        Text="{Binding LineRangeText}" />
+                            <TextBlock x:Name="taskActionName" DockPanel.Dock="Left" Text="{Binding DisplayName}" Visibility="Collapsed"
+                                       FontFamily="{StaticResource Mono}" FontWeight="SemiBold" FontSize="11"
+                                       VerticalAlignment="Center" Margin="0,0,8,0" />
                             <TextBlock Text="{Binding HeaderSummary}" Foreground="{StaticResource Muted}" FontFamily="{StaticResource Mono}"
                                        FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </DockPanel>
@@ -1207,6 +1260,9 @@
                 </StackPanel>
             </Border>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding DataContext.Kind, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="task">
+                    <Setter TargetName="taskActionName" Property="Visibility" Value="Visible" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding IsFileLookup}" Value="True">
                     <Setter TargetName="compactGenericHeader" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="lookupHeader" Property="Visibility" Value="Visible" />
@@ -1255,21 +1311,27 @@
                 <!-- Normal mode still uses the original ToolItem cards; grouping is only a lossless model wrapper. -->
                 <ContentControl x:Name="fullToolList" Style="{StaticResource DeferredToolContent}" Content="{Binding}">
                     <ContentControl.ContentTemplate>
-                        <DataTemplate><ItemsControl ItemsSource="{Binding Tools}"/></DataTemplate>
+                        <DataTemplate><ItemsControl ItemsSource="{Binding Rows}" /></DataTemplate>
                     </ContentControl.ContentTemplate>
                 </ContentControl>
 
-                <Border x:Name="compactGroupCard" Visibility="Collapsed" Background="{StaticResource SurfaceToolCard}" BorderBrush="{StaticResource ToolOutline}" BorderThickness="1" CornerRadius="{StaticResource Rad12}" Margin="0,4" ContextMenu="{StaticResource BlockMenu}">
+                <Border x:Name="compactGroupCard" Visibility="Collapsed" Background="{StaticResource SurfaceToolCard}"
+                        BorderBrush="{StaticResource ToolOutline}" BorderThickness="1" CornerRadius="{StaticResource Rad12}"
+                        Margin="0,4" ContextMenu="{StaticResource BlockMenu}">
                     <StackPanel>
-                        <ToggleButton IsChecked="{Binding Expanded}" Cursor="Hand" Background="Transparent" BorderThickness="0" Padding="0" FocusVisualStyle="{x:Null}">
+                        <ToggleButton IsChecked="{Binding Expanded}" Cursor="Hand" Background="Transparent" BorderThickness="0"
+                                      Padding="0" FocusVisualStyle="{x:Null}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border x:Name="groupHeader" Background="Transparent" CornerRadius="{StaticResource Rad11}" Padding="12,8">
-                                        <ContentPresenter/>
+                                        <ContentPresenter />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="groupHeader" Property="Background" Value="{StaticResource ToolHover}"/>
+                                            <Setter TargetName="groupHeader" Property="Background" Value="{StaticResource ToolHover}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="groupHeader" Property="Background" Value="{StaticResource ToolHover}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -1286,25 +1348,40 @@
                                     <TextBlock x:Name="compactCountLabel" Text="{Binding CountText}" Foreground="{StaticResource Accent}" FontSize="10"
                                                FontWeight="SemiBold" />
                                 </Border>
-                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasShellOutcomeCounts, Converter={StaticResource BoolVis}}">
-                                    <TextBlock Text="{Binding SuccessText}" Foreground="{StaticResource Green}" FontSize="10" TextWrapping="NoWrap" Visibility="{Binding SuccessText, Converter={StaticResource ShowIf}}"/>
-                                    <TextBlock Text="·" Foreground="{StaticResource Faint}" FontSize="10" Margin="6,0" Visibility="{Binding HasMixedShellOutcomes, Converter={StaticResource BoolVis}}"/>
-                                    <TextBlock Text="{Binding FailureText}" Foreground="{StaticResource Red}" FontSize="10" TextWrapping="NoWrap" Visibility="{Binding FailureText, Converter={StaticResource ShowIf}}"/>
+                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center"
+                                            Visibility="{Binding HasShellOutcomeCounts, Converter={StaticResource BoolVis}}">
+                                    <TextBlock Text="{Binding SuccessText}" Foreground="{StaticResource Green}" FontSize="10"
+                                               TextWrapping="NoWrap" Visibility="{Binding SuccessText, Converter={StaticResource ShowIf}}" />
+                                    <TextBlock Text="&#xB7;" Foreground="{StaticResource Faint}" FontSize="10" Margin="6,0"
+                                               Visibility="{Binding HasMixedShellOutcomes, Converter={StaticResource BoolVis}}" />
+                                    <TextBlock Text="{Binding FailureText}" Foreground="{StaticResource Red}" FontSize="10"
+                                               TextWrapping="NoWrap" Visibility="{Binding FailureText, Converter={StaticResource ShowIf}}" />
                                 </StackPanel>
-                                <TextBlock x:Name="compactGroupChev" DockPanel.Dock="Right" Text="" Style="{StaticResource Icon}" FontSize="9" Foreground="{StaticResource Faint}" Margin="10,1,2,0" RenderTransformOrigin=".5,.5">
-                                    <TextBlock.RenderTransform><RotateTransform Angle="0"/></TextBlock.RenderTransform>
+                                <TextBlock x:Name="compactGroupChev" DockPanel.Dock="Right" Text="&#xE76C;"
+                                           Style="{StaticResource Icon}" FontSize="9" Foreground="{StaticResource Faint}"
+                                           Margin="10,1,2,0" RenderTransformOrigin=".5,.5">
+                                    <TextBlock.RenderTransform><RotateTransform Angle="0" /></TextBlock.RenderTransform>
                                 </TextBlock>
-                                <TextBlock DockPanel.Dock="Right" FontFamily="{StaticResource Mono}" FontSize="10.5" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="NoWrap" Visibility="{Binding HasDiffStat, Converter={StaticResource BoolVis}}">
-                                    <Run Text="+" Foreground="{StaticResource Green}"/><Run Text="{Binding Added, Mode=OneWay}" Foreground="{StaticResource Green}"/><Run Text="  −" Foreground="{StaticResource Red}"/><Run Text="{Binding Removed, Mode=OneWay}" Foreground="{StaticResource Red}"/>
+                                <TextBlock DockPanel.Dock="Right" FontFamily="{StaticResource Mono}" FontSize="10.5"
+                                           VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="NoWrap"
+                                           Visibility="{Binding HasDiffStat, Converter={StaticResource BoolVis}}">
+                                    <Run Text="+" Foreground="{StaticResource Green}" /><Run Text="{Binding Added, Mode=OneWay}" Foreground="{StaticResource Green}" /><Run Text="  &#x2212;" Foreground="{StaticResource Red}" /><Run Text="{Binding Removed, Mode=OneWay}" Foreground="{StaticResource Red}" />
                                 </TextBlock>
                             </DockPanel>
                         </ToggleButton>
 
-                        <ContentControl Style="{StaticResource DeferredToolContent}" Content="{Binding}" Visibility="{Binding Expanded, Converter={StaticResource BoolVis}}">
+                        <ContentControl Style="{StaticResource DeferredToolContent}" Content="{Binding}"
+                                        Visibility="{Binding Expanded, Converter={StaticResource BoolVis}}">
                             <ContentControl.ContentTemplate>
                                 <DataTemplate>
                                     <Border BorderBrush="{StaticResource ToolOutline}" BorderThickness="0,1,0,0" Padding="0,0,0,0">
-                                        <ItemsControl ItemsSource="{Binding Tools}" ItemTemplate="{StaticResource CompactToolRow}"/>
+                                        <ItemsControl ItemsSource="{Binding Rows}">
+                                            <ItemsControl.Resources>
+                                                <DataTemplate DataType="{x:Type ui:ToolItem}">
+                                                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource CompactToolRow}" />
+                                                </DataTemplate>
+                                            </ItemsControl.Resources>
+                                        </ItemsControl>
                                     </Border>
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
@@ -1314,8 +1391,8 @@
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding UseCompactDisplay}" Value="True">
-                    <Setter TargetName="fullToolList" Property="Visibility" Value="Collapsed"/>
-                    <Setter TargetName="compactGroupCard" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="fullToolList" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="compactGroupCard" Property="Visibility" Value="Visible" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Kind}" Value="browse">
                     <Setter TargetName="compactCountBadge" Property="Background" Value="Transparent" />
@@ -1324,20 +1401,24 @@
                     <Setter TargetName="compactCountLabel" Property="FontWeight" Value="Normal" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
-                    <Setter TargetName="compactGroupCard" Property="BorderBrush" Value="{StaticResource ToolErrorOutline}"/>
+                    <Setter TargetName="compactGroupCard" Property="BorderBrush" Value="{StaticResource ToolErrorOutline}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Expanded}" Value="True">
                     <DataTrigger.EnterActions>
                         <BeginStoryboard>
                             <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="compactGroupChev" Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" To="90" Duration="0:0:0.15"/>
+                                <DoubleAnimation Storyboard.TargetName="compactGroupChev"
+                                                 Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                 To="90" Duration="0:0:0.15" />
                             </Storyboard>
                         </BeginStoryboard>
                     </DataTrigger.EnterActions>
                     <DataTrigger.ExitActions>
                         <BeginStoryboard>
                             <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="compactGroupChev" Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" To="0" Duration="0:0:0.15"/>
+                                <DoubleAnimation Storyboard.TargetName="compactGroupChev"
+                                                 Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                 To="0" Duration="0:0:0.15" />
                             </Storyboard>
                         </BeginStoryboard>
                     </DataTrigger.ExitActions>
@@ -1918,27 +1999,29 @@
                                 <TextBlock Text="" FontFamily="{StaticResource Icons}" FontSize="8" Foreground="{StaticResource Faint}" Margin="5,2,0,0" VerticalAlignment="Center" TextWrapping="NoWrap"/>
                             </StackPanel>
                         </ToggleButton>
-                        <Popup PlacementTarget="{Binding ElementName=PaneModelToggle}" Placement="Top" StaysOpen="False" AllowsTransparency="True" IsOpen="{Binding IsChecked, ElementName=PaneModelToggle, Mode=TwoWay}">
+                        <Popup Opened="OnPaneModelPopupOpened" PlacementTarget="{Binding ElementName=PaneModelToggle}" Placement="Top" StaysOpen="False" AllowsTransparency="True" IsOpen="{Binding IsChecked, ElementName=PaneModelToggle, Mode=TwoWay}">
                             <Border Style="{StaticResource PopupCard}" MinWidth="260">
                                 <StackPanel Margin="5">
-                                    <ItemsControl ItemsSource="{Binding PickerModels}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="9,6" Click="OnPaneModelPick" IsEnabled="{Binding CanApply}" AutomationProperties.Name="{Binding Display}" Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
-                                                    <DockPanel>
-                                                        <TextBlock DockPanel.Dock="Left" Text="" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="NoWrap"/>
-                                                        <StackPanel>
-                                                            <TextBlock Text="{Binding Display}" FontSize="12" Foreground="{StaticResource Text}"/>
-                                                            <TextBlock Text="{Binding Description}" FontSize="10.5" Foreground="{StaticResource Faint}" Visibility="{Binding Description, Converter={StaticResource ShowIf}}"/>
-                                                            <!-- Live tokens/sec + latency from OpenRouter; absent until the lookup lands. -->
-                                                            <TextBlock Text="{Binding Speed}" FontSize="9.5" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Muted}" Margin="0,2,0,0" Visibility="{Binding Speed, Converter={StaticResource ShowIf}}"/>
-                                                            <TextBlock Text="{Binding Scope}" FontSize="10" Foreground="{StaticResource Accent}" Visibility="{Binding Scope, Converter={StaticResource ShowIf}}"/>
-                                                        </StackPanel>
-                                                    </DockPanel>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding PickerModels}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="9,6" Click="OnPaneModelPick" IsEnabled="{Binding CanApply}" AutomationProperties.Name="{Binding Display}" Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Left" Text="" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="NoWrap"/>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Display}" FontSize="12" Foreground="{StaticResource Text}"/>
+                                                                <TextBlock Text="{Binding Description}" FontSize="10.5" Foreground="{StaticResource Faint}" Visibility="{Binding Description, Converter={StaticResource ShowIf}}"/>
+                                                                <!-- Live tokens/sec + latency from OpenRouter; absent until the lookup lands. -->
+                                                                <TextBlock Text="{Binding Speed}" FontSize="9.5" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Muted}" Margin="0,2,0,0" Visibility="{Binding Speed, Converter={StaticResource ShowIf}}"/>
+                                                                <TextBlock Text="{Binding Scope}" FontSize="10" Foreground="{StaticResource Accent}" Visibility="{Binding Scope, Converter={StaticResource ShowIf}}"/>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
                                 </StackPanel>
                             </Border>
                         </Popup>
@@ -2131,6 +2214,7 @@
                                          CaretBrush="{StaticResource Accent}" FontSize="13" Padding="8,7" AcceptsReturn="True"
                                          TextWrapping="Wrap" MaxHeight="120" VerticalScrollBarVisibility="Auto"
                                          PreviewKeyDown="OnBridgeInputKeyDown" DataObject.Pasting="OnComposerPasting"
+                                         CommandManager.PreviewCanExecute="OnComposerCanExecute" CommandManager.PreviewExecuted="OnComposerExecuted"
                                          TextChanged="OnBridgeInputChanged" LostKeyboardFocus="OnInputLostFocus"
                                          AutomationProperties.Name="Bridge message input" />
                                 <!-- ElementName resolves per-pane inside this DataTemplate's namescope -->
@@ -2411,6 +2495,10 @@
                         </Style>
                     </Border.Style>
                     <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Margin="14,12,14,6" TextWrapping="Wrap"
+                                   Foreground="{StaticResource Muted}" FontSize="12"
+                                   Visibility="{Binding IsAnonMode, Converter={StaticResource BoolVis}}"
+                                   Text="Existing chats are hidden. New chats are saved normally." />
                         <!-- footer: account switcher (above) + settings / hidden count -->
                         <Border x:Name="AccountFooter" DockPanel.Dock="Bottom" BorderBrush="{StaticResource SurfaceOutline}" BorderThickness="0,1,0,0" Padding="8,8">
                             <StackPanel>
@@ -2864,6 +2952,21 @@
                     <Border Grid.Row="0" Background="{StaticResource SurfaceCanvas}" BorderBrush="{StaticResource SurfaceOutline}" BorderThickness="0,0,0,1" Padding="20,9">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <!-- Notes: the user's own notepad for this chat (MainWindow.Notes.cs). The dot marks a chat
+                                     that has some. Bridge and team agents open it from their ⋮ menus. -->
+                                <Grid Width="30" Height="30" Margin="0,0,4,0">
+                                    <Button x:Name="ChatNotesButton" Style="{StaticResource IconButton}" Click="OnOpenChatNotes"
+                                            ToolTip="Notes"
+                                            AutomationProperties.Name="Notes"
+                                            AutomationProperties.HelpText="Your notepad for this chat, kept until you delete it">
+                                        <TextBlock Text="&#xE7C3;" FontFamily="{StaticResource Icons}" FontSize="13"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    </Button>
+                                    <Ellipse Width="6" Height="6" Fill="{StaticResource Accent}" IsHitTestVisible="False"
+                                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,4,0"
+                                             Visibility="{Binding HasNotes, Converter={StaticResource BoolVis}}" />
+                                </Grid>
                                 <!-- Your messages: header icon (was a floating bottom-right pill).
                                      Bridge panes open the same list from the ⋮ menu — leave those alone. -->
                                 <Grid Width="30" Height="30" Margin="0,0,4,0" Visibility="{Binding UserMessages.Count, Converter={StaticResource ShowIf}}">
@@ -3114,6 +3217,7 @@
                                                  AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="220"
                                                  VerticalScrollBarVisibility="Auto" PreviewKeyDown="OnInputKeyDown"
                                                  DataObject.Pasting="OnComposerPasting"
+                                                 CommandManager.PreviewCanExecute="OnComposerCanExecute" CommandManager.PreviewExecuted="OnComposerExecuted"
                                                  TextChanged="OnInputChanged" LostKeyboardFocus="OnInputLostFocus"
                                                  AutomationProperties.Name="Message input" />
                                         <TextBlock Grid.Column="0" Text="{Binding ComposerPlaceholder}" Foreground="{StaticResource Faint}" FontSize="14"
@@ -3577,6 +3681,23 @@
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Button>
+                                                <!-- The notepad of the chat this Bridge or agent team is (MainWindow.Notes.cs). -->
+                                                <Button Style="{StaticResource GhostButton}" HorizontalContentAlignment="Left"
+                                                        HorizontalAlignment="Stretch" Padding="9,8" Click="OnBridgeMenuNotes"
+                                                        AutomationProperties.Name="Notes">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="&#xE7C3;" FontFamily="{StaticResource Icons}" FontSize="13"
+                                                                   Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                                                                   Width="16" TextAlignment="Center" />
+                                                        <StackPanel Margin="11,0,0,0">
+                                                            <TextBlock Text="Notes" FontSize="12.5"
+                                                                       Foreground="{StaticResource Text}" />
+                                                            <TextBlock Text="Your notepad for this chat; agents don't see it"
+                                                                       FontSize="10.5" Foreground="{StaticResource Faint}"
+                                                                       TextWrapping="Wrap" MaxWidth="270" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Button>
                                             </StackPanel>
                                         </Border>
                                     </Popup>
@@ -3840,6 +3961,22 @@
                                                                             </StackPanel>
                                                                         </StackPanel>
                                                                     </DockPanel>
+                                                                </Button>
+                                                                <!-- The notepad of the chat this pane belongs to (MainWindow.Notes.cs) -->
+                                                                <Button Style="{StaticResource GhostButton}" HorizontalContentAlignment="Left"
+                                                                        HorizontalAlignment="Stretch" Padding="9,8" Click="OnPaneMenuNotes"
+                                                                        AutomationProperties.Name="Notes"
+                                                                        AutomationProperties.HelpText="Your notepad for this chat, kept until you delete it">
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <TextBlock Text="&#xE7C3;" FontFamily="{StaticResource Icons}" FontSize="13"
+                                                                                   Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                                                                                   Width="16" TextAlignment="Center" />
+                                                                        <StackPanel Margin="11,0,0,0">
+                                                                            <TextBlock Text="Notes" FontSize="12.5" Foreground="{StaticResource Text}" />
+                                                                            <TextBlock Text="Your notepad for this chat" FontSize="10.5"
+                                                                                       Foreground="{StaticResource Faint}" />
+                                                                        </StackPanel>
+                                                                    </StackPanel>
                                                                 </Button>
                                                                 <!-- Jump list of prompts the user sent in this pane -->
                                                                 <Button Style="{StaticResource GhostButton}" HorizontalContentAlignment="Left" HorizontalAlignment="Stretch" Padding="9,8" Click="OnPaneMenuMessages" Visibility="{Binding UserMessages.Count, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Jump to your messages" AutomationProperties.HelpText="Jump to a prompt you sent in this pane">
@@ -4383,24 +4520,26 @@
             <Popup x:Name="ModelPopup" PlacementTarget="{Binding ElementName=ModelToggle}" Placement="Top" StaysOpen="False" AllowsTransparency="True" Closed="OnModelPopupClosed">
                 <Border Style="{StaticResource PopupCard}" MinWidth="280">
                     <StackPanel Margin="5">
-                        <ItemsControl ItemsSource="{Binding PickerModels}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="9,7" Click="OnModelPick" IsEnabled="{Binding CanApply}" AutomationProperties.Name="{Binding Display}">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Left" Text="" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,11,0" TextWrapping="NoWrap"/>
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding Display}" FontSize="12.5" Foreground="{StaticResource Text}"/>
-                                                <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{StaticResource Faint}" Margin="0,1,0,0" Visibility="{Binding Description, Converter={StaticResource ShowIf}}"/>
-                                                <!-- Live tokens/sec + latency from OpenRouter; absent until the lookup lands. -->
-                                                <TextBlock Text="{Binding Speed}" FontSize="10" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Muted}" Margin="0,3,0,0" Visibility="{Binding Speed, Converter={StaticResource ShowIf}}"/>
-                                                <TextBlock Text="{Binding Scope}" FontSize="10" Foreground="{StaticResource Accent}" Visibility="{Binding Scope, Converter={StaticResource ShowIf}}"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding PickerModels}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource GhostButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="9,7" Click="OnModelPick" IsEnabled="{Binding CanApply}" AutomationProperties.Name="{Binding Display}">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Text="" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,11,0" TextWrapping="NoWrap"/>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Display}" FontSize="12.5" Foreground="{StaticResource Text}"/>
+                                                    <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{StaticResource Faint}" Margin="0,1,0,0" Visibility="{Binding Description, Converter={StaticResource ShowIf}}"/>
+                                                    <!-- Live tokens/sec + latency from OpenRouter; absent until the lookup lands. -->
+                                                    <TextBlock Text="{Binding Speed}" FontSize="10" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Muted}" Margin="0,3,0,0" Visibility="{Binding Speed, Converter={StaticResource ShowIf}}"/>
+                                                    <TextBlock Text="{Binding Scope}" FontSize="10" Foreground="{StaticResource Accent}" Visibility="{Binding Scope, Converter={StaticResource ShowIf}}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
                     </StackPanel>
                 </Border>
             </Popup>

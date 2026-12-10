@@ -1,0 +1,15 @@
+<Window x:Class="VibeCode.UI.VisualizationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Visualization - VibeCode" Width="860" Height="680" MinWidth="360" MinHeight="260"
+        Background="#181818" Foreground="#F2F4F8" WindowStartupLocation="CenterOwner"
+        FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
+    <Grid>
+        <wv2:WebView2 x:Name="View" DefaultBackgroundColor="#181818" />
+        <!-- WebView2 is a native window that covers WPF content, so a problem collapses it before this shows. -->
+        <TextBlock x:Name="Problem" Visibility="Collapsed" Margin="28" MaxWidth="560"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                   TextWrapping="Wrap" Foreground="#C9CFD8" FontSize="14" />
+    </Grid>
+</Window>

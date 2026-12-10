@@ -25,7 +25,8 @@ public sealed partial class MainViewModel
             throw new StatusValidationException("This chat is still loading its earlier conversation. Read it after loading finishes to get the full transcript.");
         var reader = _peerChatReaders.GetValue(bridge.Peers, _ => new()).GetValue(caller, _ => new());
         return reader.Read(id, args["cursor"]?.GetValue<string>(),
-            () => BridgeChatMirror.Capture(target, BridgeNumberOf(target), active: true) with { ChatId = id }, DateTimeOffset.UtcNow);
+            () => BridgeChatMirror.Capture(target, BridgeNumberOf(target), active: true) with { ChatId = id }, DateTimeOffset.UtcNow,
+            role: args["role"]?.GetValue<string>());
 
         static StatusValidationException ChatNotFound() => new(
             "That agent is not a live member of your Bridge. Use an agent_id or message_recipient from bridge_list_agents.");
