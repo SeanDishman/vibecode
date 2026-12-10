@@ -22,7 +22,7 @@ public static class JarvisSettingsCatalog
         Add("General", "RunInBackground ContinueAfterLimitResets DefaultProvider DefaultMode DefaultModel DefaultEffort DefaultCodexModel DefaultCodexEffort DefaultGlmModel DefaultGlmEffort FastMode");
         Add("Appearance", "UiMode Borderless ThinkingOrbStyle CompactMode Backgrounds ActiveBackground RandomBackground BackgroundVisibility");
         Add("Notifications", "NotifyOnTurnEnd NotifyOnAwaitingInput NotificationSound");
-        Add("Bridge", "BridgeOrchestratorCount BridgeOrchestratorWorkerCounts DualMonitorBridge DualMonitorDoubleSessions BridgeAgentLimit BridgePeerMessaging ShowAgentMessageDividers AgentSupervisionEnabled SupervisionStaleSeconds SupervisionIdleSeconds SupervisionInterventionGraceSeconds SupervisionMaxTaskSeconds SupervisionMaxInterventions SupervisionMaxRestarts SupervisionLoopRepeatThreshold");
+        Add("Bridge", "BridgeOrchestratorCount BridgeOrchestratorWorkerCounts DualMonitorBridge DualMonitorDoubleSessions BridgeAgentLimit AgentTeamSwarmEnabled AgentTeamSwarmCount BridgePeerMessaging ShowAgentMessageDividers AgentSupervisionEnabled SupervisionStaleSeconds SupervisionIdleSeconds SupervisionInterventionGraceSeconds SupervisionMaxTaskSeconds SupervisionMaxInterventions SupervisionMaxRestarts SupervisionLoopRepeatThreshold");
         Add("Usage", "TelemetryOnCompanionDisplay TelemetryLiveAnimation TelemetryWallRangeHours");
         Add("Projects", "ShowOnlyOwnedSessions HiddenProjects IsolateChatsByAccount");
         Add("Extensions", "SecondBrainEnabled AgentMemoryEnabled AgentMemoryAutoRecall AgentMemoryAutoRemember AgentMemoryEndpoint MemoryRetentionDays ContextCheckpointNudgePercent BackgroundMemoryReview SpotifyEnabled SpotifyClientId WeatherEnabled WeatherPlace WeatherLat WeatherLon WeatherCountryCode GroqSpeechEnabled GptWhisperEnabled PhoneEnabled PhoneBridgeEnabled PhoneBridgePort");
@@ -167,6 +167,7 @@ public static class JarvisSettingsCatalog
         nameof(AppSettings.BackgroundVisibility) or nameof(AppSettings.JarvisSpeechVolume) => (0, 100),
         nameof(AppSettings.JarvisSpeechRate) => (0.6, 1.5),
         nameof(AppSettings.BridgeAgentLimit) => (BridgeAgentPolicy.MinimumAgentLimit, BridgeAgentPolicy.MaximumAgentLimit),
+        nameof(AppSettings.AgentTeamSwarmCount) => (AgentSwarmPolicy.MinimumCount, AgentSwarmPolicy.MaximumCount),
         nameof(AppSettings.IdleSleepMinutes) => (0, 1440),
         nameof(AppSettings.PacingThresholdPercent) => (50, 100),
         nameof(AppSettings.BridgeOrchestratorCount) => (1, 4),

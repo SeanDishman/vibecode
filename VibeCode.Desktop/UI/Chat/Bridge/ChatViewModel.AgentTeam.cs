@@ -58,6 +58,7 @@ public sealed partial class ChatViewModel
         {
             if (!Set(ref _agentTeamMode, value)) return;
             Raise(nameof(ShowExtendedQueueControl));
+            Raise(nameof(ShowAgentSwarmToggle));
             Raise(nameof(AgentTeamHint));
             Raise(nameof(ComposerPlaceholder));
             Raise(nameof(ShowsStopButton));
@@ -71,9 +72,31 @@ public sealed partial class ChatViewModel
     /// <summary>Normal chats and regular Bridge agents. Advanced Bridge roles keep their assignment flow.</summary>
     public bool ShowAgentTeamToggle => CanCompose && !IsBridgeManager && !BridgeCoordinatesOnly && BridgeCoordinatorAgentId is null;
 
+    /// <summary>The user picked this chat's swarm themselves (the swarm button, or /swarm), rather than it arriving from the
+    /// Settings switch. Only a chosen swarm survives turning the robot off and on again; kept in memory, so a restart
+    /// forgets it. Without this, a chat that merely inherited the switch started every team with the swarm on.</summary>
+    internal bool AgentTeamSwarmChosen { get; set; }
+
+    private bool _agentTeamSwarmMode;
+    public bool AgentTeamSwarmMode
+    {
+        get => _agentTeamSwarmMode;
+        internal set
+        {
+            if (!Set(ref _agentTeamSwarmMode, value)) return;
+            Raise(nameof(AgentSwarmHint));
+            Raise(nameof(AgentTeamHint));
+        }
+    }
+    public bool ShowAgentSwarmToggle => AgentTeamMode && ShowAgentTeamToggle;
+    public string AgentSwarmHint => "Agent team swarm · " + (AgentTeamSwarmMode ? "on" : "off") +
+        "\nSend each prompt to several teammates working together on the same request. " +
+        "Free agents are reused first. Choose how many in Settings → Bridge & agents.";
+
     public string AgentTeamHint => _agentTeamMode
-        ? $"Agent team · on\nA free agent takes each prompt. When every agent is busy, a new {AgentDisplay} agent joins this chat " +
-          "with the conversation so far. They share the chat, name themselves and coordinate like a Bridge. " +
+        ? (AgentTeamSwarmMode ? "Agent team · swarm on\nEach prompt goes to a group of teammates working on the same request. "
+            : $"Agent team · on\nA free agent takes each prompt. When every agent is busy, a new {AgentDisplay} agent joins with the conversation so far. ") +
+          "They share the chat, name themselves and coordinate like a Bridge. " +
           "/stop name stops an agent; /message name text (or /msg) interrupts one with a message. Extended queue is off.\n" +
           $"New agents join on {AgentTeamAccountText}. Right-click to change."
         : $"Agent team · off\nTurn on so a prompt sent while {AgentDisplay} is busy brings in a new agent instead of queuing. " +

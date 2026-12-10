@@ -407,6 +407,9 @@ public sealed class PhoneBridgeMirror
             // The composer controls available on this desktop.
             ["teamMode"] = chat.AgentTeamMode,
             ["canTeam"] = chat.ShowAgentTeamToggle,
+            ["swarmMode"] = chat.AgentTeamSwarmMode,
+            ["canSwarm"] = chat.ShowAgentSwarmToggle,
+            ["swarmCount"] = AppSettings.Current.AgentTeamSwarmCount,
         }.ToJsonString();
     }
 

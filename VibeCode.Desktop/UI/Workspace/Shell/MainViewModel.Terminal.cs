@@ -58,6 +58,7 @@ public sealed partial class MainViewModel
             host.UltrafastMode = source.UltrafastMode;
             host.ExcludeFromMemory = source.ExcludeFromMemory;
             host.AgentTeamAccountId = source.AgentTeamAccountId;
+            host.AgentTeamSwarmMode = source.AgentTeamSwarmMode;
         }
         host.SetMode(source?.Mode ?? AppSettings.Current.DefaultMode, remember: false);
         host.AgentTeamMode = true;
@@ -114,6 +115,8 @@ public sealed partial class MainViewModel
         if (string.IsNullOrWhiteSpace(text) && attachments is not { Count: > 0 } || !TryGetLiveBridge(host, out var bridge)) return false;
         var target = BridgePanes.Contains(host) ? null : bridge;
         var panes = PanesFor(target);
+        if (host.AgentTeamMode && host.AgentTeamSwarmMode)
+            return SendSwarmPrompt(host, target, panes, text, attachments, configuration: configuration, terminal: true);
         if (ChatViewModel.NextFreeTeammate(panes) is { } free)
         {
             if (configuration is not null) free.ApplyBridgeConfiguration(configuration);

@@ -29,6 +29,7 @@ public sealed partial class MainViewModel
             FastMode = source.FastMode, UltrafastMode = source.UltrafastMode,
             ExcludeFromMemory = source.ExcludeFromMemory, Pinned = source.Pinned,
             AgentTeamMode = true, AgentTeamAccountId = source.AgentTeamAccountId,
+            AgentTeamSwarmMode = source.AgentTeamSwarmMode,
             IsAgentTeamMember = true, BridgeLabel = source.BridgeLabel,
             BridgeSingleTerminal = source.BridgeSingleTerminal,
             BridgeTerminalSelected = source.BridgeTerminalSelected,

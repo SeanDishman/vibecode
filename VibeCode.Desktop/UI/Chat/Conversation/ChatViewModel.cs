@@ -240,7 +240,7 @@ public sealed partial class ChatViewModel : Observable
     public bool IsBridgeManager
     {
         get => _isBridgeManager;
-        set { if (Set(ref _isBridgeManager, value)) { Raise(nameof(ShowManagerCrown)); Raise(nameof(ShowAgentTeamToggle)); } }
+        set { if (Set(ref _isBridgeManager, value)) { Raise(nameof(ShowManagerCrown)); Raise(nameof(ShowAgentTeamToggle)); Raise(nameof(ShowAgentSwarmToggle)); } }
     }
     public bool ShowManagerCrown => IsBridgeManager;
 
@@ -695,11 +695,17 @@ public sealed partial class ChatViewModel : Observable
     /// system/init (and assistant messages) report the plain "claude-opus-5" - so an exact string compare never
     /// matches once a turn has run. We strip the "[…]" variant tag before comparing, and fall back to the "default"
     /// entry when nothing matches (mirrors ModelDisplay) so a fresh chat still resolves to the CLI's real default.</summary>
-    internal ModelChoice? CurrentModel =>
-        Models.FirstOrDefault(m => m.Value == _model || m.ResolvedModel == _model
-                                || StripVariant(m.Value) == StripVariant(_model)
-                                || StripVariant(m.ResolvedModel) == StripVariant(_model))
-        ?? Models.FirstOrDefault(m => m.Value == "default");
+    internal ModelChoice? CurrentModel => MatchSelectedModel(Models) ?? Models.FirstOrDefault(m => m.Value == "default");
+
+    private ModelChoice? MatchSelectedModel(IReadOnlyList<ModelChoice> catalog)
+    {
+        if (_model is null or "" or "default") return null;
+        var id = StripVariant(_model);
+        // The default policy row can resolve to this same ID without carrying the model's effort tiers.
+        return catalog.FirstOrDefault(m => m.Value == _model)
+            ?? catalog.FirstOrDefault(m => m.Value != "default" && m.ResolvedModel == _model)
+            ?? catalog.FirstOrDefault(m => m.Value != "default" && (StripVariant(m.Value) == id || StripVariant(m.ResolvedModel) == id));
+    }
     private static string StripVariant(string? s) => s is null ? "" : (s.IndexOf('[') is int i and >= 0 ? s[..i] : s);
     // An explicit model missing from the catalog must not inherit the default model's speed capabilities.
     private ModelChoice? CurrentSpeedModel => _model is null or "" or "default"
@@ -1251,10 +1257,7 @@ public sealed partial class ChatViewModel : Observable
         "auto" => "",              // sparkle
         _ => "",                   // lock (ask)
     };
-    public string ModelDisplay =>
-        (Models.FirstOrDefault(m => m.Value == _model || m.ResolvedModel == _model)
-         ?? Models.FirstOrDefault(m => m.Value == "default"))   // fresh chat: _model not set yet -> show the default model's name
-        ?.ShortName ?? _model ?? "model";
+    public string ModelDisplay => CurrentModel?.ShortName ?? _model ?? "model";
     public string SessionShort => _sessionId is null ? "" : "#" + _sessionId[..8];
     // Prefer the CLI's exact completed total_cost_usd. During a live turn, add its list-price estimate and
     // prefix the combined number with "~"; once the result arrives the provider's exact total takes over.
@@ -1475,6 +1478,7 @@ public sealed partial class ChatViewModel : Observable
         string? accountId = null, string provider = "claude")
     {
         _ui = Application.Current.Dispatcher;
+        InitializeAgentSwarmSettings();
         AppSettings.Changed += OnSecondBrainSettingsChanged;
         AppSettings.Changed += OnLimitRecoverySettingsChanged;
         SpeechService.Instance.StateChanged += OnSpeechStateChanged;
@@ -3088,14 +3092,19 @@ public sealed partial class ChatViewModel : Observable
     private void RebuildEffortOptions()
     {
         EffortOptions.Clear();
-        var m = Models.FirstOrDefault(x => x.Value == _model || (x.ResolvedModel is { } r && r == _model))
-                ?? Models.FirstOrDefault(x => x.Value == "default");
+        var m = CurrentModel;
         // system/init may precede the live model catalog. The role selection has
         // already been validated against these known capabilities; absence of the
         // catalog is not evidence that the selected model lacks effort support.
         if (Models.Count == 0)
-            m = BridgeAgentConfigurationPolicy.ModelsFor(Provider)
-                .FirstOrDefault(x => x.Value == _model || x.ResolvedModel == _model);
+        {
+            var offline = BridgeAgentConfigurationPolicy.ModelsFor(Provider);
+            var onDefault = string.IsNullOrEmpty(_model) || _model == "default";
+            // The provider's default model, before a session says which model that is. Its "default" row carries no
+            // levels, which left a sleeping chat with none: the phone showed "Loading…" and every level it sent was
+            // refused. Offer the first model's levels until the session's own catalog replaces them.
+            m = onDefault ? offline.FirstOrDefault(x => x.SupportsEffort && x.EffortLevels.Count > 0) : MatchSelectedModel(offline);
+        }
         if (IsGlm && m?.SupportsEffort == true) Effort = GlmPreset.NormalizeEffort(_effort);
         var preview = EffortChoicesFor(m, IsClaude, _effort, AgentDisplay);
         if (preview.Count > 0 && _effort is not null
@@ -3281,6 +3290,7 @@ public sealed partial class ChatViewModel : Observable
         _checkpointTimer?.Stop();
         CancelBridgeErrorRecovery();
         AbandonHealthProbe();
+        CloseAgentSwarmSettings();
         AppSettings.Changed -= OnSecondBrainSettingsChanged;
         AppSettings.Changed -= OnLimitRecoverySettingsChanged;
         SpeechService.Instance.StateChanged -= OnSpeechStateChanged;

@@ -133,6 +133,17 @@ internal static partial class Program
             claude.Model == claudeModel.Value && AppSettings.Current.DefaultModel == claude.Model
             && AppSettings.Current.DefaultCodexModel == codex.Model && AppSettings.Current.DefaultProvider == "codex"
             && claude.AccountId == "claude-original");
+
+        var worker = Chat("claude", bridge: true);
+        worker.Models.Add(new ModelChoice { Value = "default", Display = "Default", ResolvedModel = "claude-opus-5-5[1m]" });
+        worker.Models.Add(new ModelChoice { Value = "opus", Display = "Opus 5.5", ResolvedModel = "claude-opus-5-5[1m]",
+            SupportsEffort = true, EffortLevels = ["low", "high", "max"] });
+        worker.Model = "opus";
+        worker.Effort = "max";
+        typeof(ChatViewModel).GetMethod("IngestSdk", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(worker, [new System.Text.Json.Nodes.JsonObject { ["type"] = "system", ["subtype"] = "init", ["model"] = "claude-opus-5-5" }]);
+        Check("a worker reporting the model without its context suffix keeps the selected alias and its effort tiers",
+            worker.ModelDisplay == "Opus 5.5" && worker.Effort == "max" && worker.EffortOptions.Any(option => option.Value == "max"));
     }
 
     private static void Check(string name, bool value)

@@ -22,6 +22,28 @@
         <!-- Collapsed elements keep their visual trees. Put heavy tool bodies behind an empty template
              while hidden, so collapse, mode switches and transcript recycling release the controls.
              Content keeps the original view model; reopening renders its current, complete data. -->
+        <Style x:Key="AgentSwarmToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource AgentTeamToggle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Surface" Background="Transparent" Padding="{TemplateBinding Padding}"
+                                CornerRadius="{DynamicResource SpeedModeCornerRadius}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Bg3}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoft}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DeferredToolContent" TargetType="ContentControl">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Template" Value="{x:Null}"/>
@@ -2036,6 +2058,34 @@
                             </ToggleButton>
                             <ToggleButton x:Name="PaneFastModeToggle" Style="{StaticResource SpeedModeToggle}" Content="⚡" IsChecked="{Binding FastMode, Mode=OneWay}" Checked="OnPaneFastModePick" Unchecked="OnPaneFastModePick" IsEnabled="{Binding CanToggleFastMode}" ToolTip="{Binding FastModeHint}" AutomationProperties.Name="Pane fast mode" AutomationProperties.HelpText="{Binding FastModeHint}" Visibility="{Binding ShowFastMode, Converter={StaticResource BoolVis}}"/>
                             <ToggleButton x:Name="PaneUltrafastModeToggle" Style="{StaticResource SpeedModeToggle}" Content="⚡⚡" IsChecked="{Binding UltrafastMode, Mode=OneWay}" Checked="OnPaneUltrafastModePick" Unchecked="OnPaneUltrafastModePick" IsEnabled="{Binding CanToggleUltrafastMode}" ToolTip="{Binding UltrafastModeHint}" AutomationProperties.Name="Pane ultrafast mode" AutomationProperties.HelpText="{Binding UltrafastModeHint}" Visibility="{Binding ShowUltrafastMode, Converter={StaticResource BoolVis}}"/>
+                            <ToggleButton x:Name="PaneAgentTeamToggle" Style="{StaticResource AgentTeamToggle}" Content="&#x1F916;"
+                                          IsChecked="{Binding AgentTeamMode, Mode=OneWay}" Checked="OnAgentTeamPick" Unchecked="OnAgentTeamPick"
+                                          ContextMenuOpening="OnAgentTeamAccountMenu"
+                                          AutomationProperties.Name="Pane agent team" AutomationProperties.HelpText="{Binding AgentTeamHint}"
+                                          Visibility="{Binding ShowAgentTeamToggle, Converter={StaticResource BoolVis}}">
+                                <!-- Right-click: the account new agents join on, filled in as it opens. -->
+                                <ToggleButton.ContextMenu>
+                                    <ContextMenu />
+                                </ToggleButton.ContextMenu>
+                                <!-- The hint is a paragraph: wrap it instead of running one line across the screen. -->
+                                <ToggleButton.ToolTip>
+                                    <ToolTip MaxWidth="390" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                        <TextBlock Text="{Binding AgentTeamHint}" TextWrapping="Wrap" MaxWidth="360" />
+                                    </ToolTip>
+                                </ToggleButton.ToolTip>
+                            </ToggleButton>
+                            <ToggleButton x:Name="PaneAgentSwarmToggle" Style="{StaticResource AgentSwarmToggleStyle}"
+                                          IsChecked="{Binding AgentTeamSwarmMode, Mode=OneWay}" Checked="OnAgentSwarmPick" Unchecked="OnAgentSwarmPick"
+                                            AutomationProperties.Name="Agent team swarm"
+                                          AutomationProperties.HelpText="{Binding AgentSwarmHint}"
+                                            Visibility="{Binding ShowAgentSwarmToggle, Converter={StaticResource BoolVis}}">
+                                <ToggleButton.ToolTip>
+                                    <ToolTip MaxWidth="390" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                        <TextBlock Text="{Binding AgentSwarmHint}" TextWrapping="Wrap" MaxWidth="360" />
+                                    </ToolTip>
+                                </ToggleButton.ToolTip>
+                                <ui:AgentSwarmGlyph Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                            </ToggleButton>
                         </StackPanel>
                         <Popup PlacementTarget="{Binding ElementName=PaneEffortToggle}" Placement="Top" StaysOpen="False" AllowsTransparency="True" IsOpen="{Binding IsChecked, ElementName=PaneEffortToggle, Mode=TwoWay}">
                             <Border Style="{StaticResource PopupCard}" MinWidth="270">
@@ -2061,7 +2111,7 @@
                                 </StackPanel>
                             </Border>
                         </Popup>
-                        <ToggleButton x:Name="PaneExtendedQueueToggle" Style="{StaticResource GhostToggle}" Padding="7,3" Margin="2,0,0,0" AutomationProperties.Name="Pane extended queue settings" ToolTip="{Binding ExtendedQueueDescription}">
+                        <ToggleButton x:Name="PaneExtendedQueueToggle" Visibility="{Binding ShowExtendedQueueControl, Converter={StaticResource BoolVis}}" Style="{StaticResource GhostToggle}" Padding="7,3" Margin="2,0,0,0" AutomationProperties.Name="Pane extended queue settings" ToolTip="{Binding ExtendedQueueDescription}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="" FontFamily="{StaticResource Icons}" FontSize="9.5" Margin="0,1,5,0" VerticalAlignment="Center" TextWrapping="NoWrap"/>
                                 <TextBlock Text="{Binding ExtendedQueueDisplay}" FontSize="11" VerticalAlignment="Center">
@@ -3296,7 +3346,35 @@
                                         </ToggleButton>
                                         <ToggleButton x:Name="FastModeToggle" Style="{StaticResource SpeedModeToggle}" DockPanel.Dock="Left" Content="⚡" IsChecked="{Binding FastMode, Mode=OneWay}" Checked="OnFastModePick" Unchecked="OnFastModePick" IsEnabled="{Binding CanToggleFastMode}" ToolTip="{Binding FastModeHint}" AutomationProperties.Name="Fast mode" AutomationProperties.HelpText="{Binding FastModeHint}" Visibility="{Binding ShowFastMode, Converter={StaticResource BoolVis}}"/>
                                         <ToggleButton x:Name="UltrafastModeToggle" Style="{StaticResource SpeedModeToggle}" DockPanel.Dock="Left" Content="⚡⚡" IsChecked="{Binding UltrafastMode, Mode=OneWay}" Checked="OnUltrafastModePick" Unchecked="OnUltrafastModePick" IsEnabled="{Binding CanToggleUltrafastMode}" ToolTip="{Binding UltrafastModeHint}" AutomationProperties.Name="Ultrafast mode" AutomationProperties.HelpText="{Binding UltrafastModeHint}" Visibility="{Binding ShowUltrafastMode, Converter={StaticResource BoolVis}}"/>
-                                        <ToggleButton x:Name="ExtendedQueueToggle" Style="{StaticResource GhostToggle}" DockPanel.Dock="Left" Padding="9,5" Margin="2,0,0,0" Checked="OnExtendedQueueChecked" Unchecked="OnExtendedQueueUnchecked" AutomationProperties.Name="Extended queue settings" ToolTip="{Binding ExtendedQueueDescription}">
+                                        <ToggleButton x:Name="AgentTeamToggle" Style="{StaticResource AgentTeamToggle}" DockPanel.Dock="Left" Content="&#x1F916;"
+                                                      IsChecked="{Binding AgentTeamMode, Mode=OneWay}" Checked="OnAgentTeamPick" Unchecked="OnAgentTeamPick"
+                                                      ContextMenuOpening="OnAgentTeamAccountMenu"
+                                                      AutomationProperties.Name="Agent team" AutomationProperties.HelpText="{Binding AgentTeamHint}"
+                                                      Visibility="{Binding ShowAgentTeamToggle, Converter={StaticResource BoolVis}}">
+                                            <!-- Right-click: the account new agents join on, filled in as it opens. -->
+                                            <ToggleButton.ContextMenu>
+                                                <ContextMenu />
+                                            </ToggleButton.ContextMenu>
+                                            <!-- The hint is a paragraph: wrap it instead of running one line across the screen. -->
+                                            <ToggleButton.ToolTip>
+                                                <ToolTip MaxWidth="390" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                    <TextBlock Text="{Binding AgentTeamHint}" TextWrapping="Wrap" MaxWidth="360" />
+                                                </ToolTip>
+                                            </ToggleButton.ToolTip>
+                                        </ToggleButton>
+                                        <ToggleButton x:Name="AgentSwarmToggle" Style="{StaticResource AgentSwarmToggleStyle}" DockPanel.Dock="Left"
+                                                      IsChecked="{Binding AgentTeamSwarmMode, Mode=OneWay}" Checked="OnAgentSwarmPick" Unchecked="OnAgentSwarmPick"
+                                                      AutomationProperties.Name="Agent team swarm"
+                                                      AutomationProperties.HelpText="{Binding AgentSwarmHint}"
+                                                      Visibility="{Binding ShowAgentSwarmToggle, Converter={StaticResource BoolVis}}">
+                                            <ToggleButton.ToolTip>
+                                                <ToolTip MaxWidth="390" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                    <TextBlock Text="{Binding AgentSwarmHint}" TextWrapping="Wrap" MaxWidth="360" />
+                                                </ToolTip>
+                                            </ToggleButton.ToolTip>
+                                            <ui:AgentSwarmGlyph Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                        </ToggleButton>
+                                        <ToggleButton x:Name="ExtendedQueueToggle" Visibility="{Binding ShowExtendedQueueControl, Converter={StaticResource BoolVis}}" Style="{StaticResource GhostToggle}" DockPanel.Dock="Left" Padding="9,5" Margin="2,0,0,0" Checked="OnExtendedQueueChecked" Unchecked="OnExtendedQueueUnchecked" AutomationProperties.Name="Extended queue settings" ToolTip="{Binding ExtendedQueueDescription}">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="" FontFamily="{StaticResource Icons}" FontSize="10" Margin="0,1,6,0" VerticalAlignment="Center" TextWrapping="NoWrap"/>
                                                 <TextBlock Text="{Binding ExtendedQueueDisplay}" FontSize="11.5" VerticalAlignment="Center">

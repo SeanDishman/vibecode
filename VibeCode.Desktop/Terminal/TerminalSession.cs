@@ -174,6 +174,16 @@ public sealed partial class TerminalSession : IDisposable
                 return new("ack", "Started a new team. The previous team's work remains in VibeCode.");
             }
             if (TryRespond(text, out var response)) return response;
+            if (text.Equals("/swarm", StringComparison.OrdinalIgnoreCase))
+                return new("ack", $"Agent team swarm is {(Host.AgentTeamSwarmMode ? "on" : "off")}: {AppSettings.Current.AgentTeamSwarmCount} agents per prompt. Use /swarm on or /swarm off; set the count in Settings → Bridge & agents.");
+            if (text.Equals("/swarm on", StringComparison.OrdinalIgnoreCase) || text.Equals("/swarm off", StringComparison.OrdinalIgnoreCase))
+            {
+                var on = text.EndsWith(" on", StringComparison.OrdinalIgnoreCase);
+                if (on) _model.SetAgentTeamMode(Host, true);
+                _model.SetAgentTeamSwarmMode(Host, on);
+                MarkDirty();
+                return new("ack", on ? $"Swarm on · {AppSettings.Current.AgentTeamSwarmCount} agents per prompt." : "Swarm off · one free agent per prompt.");
+            }
             if (text.Equals("/sleep", StringComparison.OrdinalIgnoreCase))
             {
                 var slept = _model.TerminalTeamRoster(Host).Count(a => a.SleepWhileIdle());
@@ -192,7 +202,7 @@ public sealed partial class TerminalSession : IDisposable
                 MarkDirty();
                 return new("ack");
             }
-            return new("ack", $"No agent could take this prompt. The team limit is {AppSettings.Current.BridgeAgentLimit}. " +
+            return new("ack", (Host.AgentTeamSwarmMode ? $"The swarm needs {AppSettings.Current.AgentTeamSwarmCount} available agents. " : "No agent could take this prompt. ") + $"The team limit is {AppSettings.Current.BridgeAgentLimit}. " +
                 "Wait for a teammate to finish, use /new for another team, or /desktop to check accounts and the limit. Your draft is kept.", false);
         }
         catch (Exception ex)
@@ -271,7 +281,8 @@ public sealed partial class TerminalSession : IDisposable
             if (row.Text.Length == 0) continue;
             rows.Add(row); budget -= row.Text.Length;
         }
-        return new("snapshot", AppSettings.Current.BridgePeerMessaging ? "Peer communication on" : "Peer communication off in Bridge settings",
+        var routing = Host.AgentTeamMode && Host.AgentTeamSwarmMode ? $"Swarm · {AppSettings.Current.AgentTeamSwarmCount} agents per prompt · " : "";
+        return new("snapshot", routing + (AppSettings.Current.BridgePeerMessaging ? "Peer communication on" : "Peer communication off in Bridge settings"),
             Agents: agents, Rows: rows.OrderBy(r => r.Id).ToArray(), Project: Host.Cwd, Controls: ControlSnapshot(),
             Speech: _dictation.Snapshot(), ContextId: Host.BridgeAgentId, Attachments: AttachmentSnapshot());
     }

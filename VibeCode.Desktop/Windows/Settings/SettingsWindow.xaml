@@ -1239,6 +1239,21 @@
                                            Description="How many agents may run together, how much they tell each other, and how stalled agents are supervised." />
 
                         <ui:SettingGroup Header="Bridge">
+                            <ui:SettingCard Glyph="&#xE716;" Title="Agent team swarm" Keywords="swarm robot team agents count parallel together"
+                                            Description="Send each message to several agents when Agent Teams is on. This switch applies to teams that are already on. A team always starts with the swarm off; turn it on with the swarm button beside the composer. Agents already working finish normally.">
+                                <ToggleButton x:Name="AgentSwarmToggle" Style="{StaticResource Switch}"
+                                              Checked="OnAgentSwarmChanged" Unchecked="OnAgentSwarmChanged"
+                                              AutomationProperties.Name="Agent team swarm"
+                                              AutomationProperties.HelpText="Enable or disable swarm for open and new agent teams." />
+                            </ui:SettingCard>
+                            <ui:SettingCard x:Name="AgentSwarmCountRow" Glyph="&#xE8EF;" Title="Agents per swarm message" Keywords="swarm size count parallel together"
+                                            Visibility="{Binding IsChecked, ElementName=AgentSwarmToggle, Converter={StaticResource BoolVis}}"
+                                            Description="Choose how many agents receive each message. Free teammates are reused first. The Bridge agent limit still applies.">
+                                <ComboBox x:Name="AgentSwarmCountPicker" MinWidth="86"
+                                          SelectionChanged="OnAgentSwarmCountChanged"
+                                          AutomationProperties.Name="Agents per swarm message"
+                                          AutomationProperties.HelpText="Two to twenty agents per shared prompt. Three by default. The Bridge agent limit still applies." />
+                            </ui:SettingCard>
                             <ui:SettingCard Glyph="&#xE7F4;" Title="Maximum agents per Bridge" Keywords="limit count panes team robot"
                                             ValueText="{Binding Value, ElementName=BridgeAgentLimitSlider, StringFormat={}{0:0}}"
                                             Description="4–20 agents with a pane of their own, including orchestrators and workers. Agents a pane's robot adds to its team don't count; each pane's team can grow to the same number. Nine is the recommended default; larger teams use more memory and provider capacity. Lowering the limit never closes running agents.">

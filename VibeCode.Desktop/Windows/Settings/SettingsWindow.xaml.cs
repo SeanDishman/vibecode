@@ -116,6 +116,7 @@ public partial class SettingsWindow : Window
             BridgePeerMessagingToggle.IsChecked = s.BridgePeerMessaging;
             BridgeToolsInProcessToggle.IsChecked = s.BridgeToolsInProcess;
             BridgeAgentLimitSlider.Value = s.BridgeAgentLimit;
+            InitializeAgentSwarmSettings();
             BridgeAgentLimitBox.Text = s.BridgeAgentLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
             PacingThresholdSlider.Value = s.PacingThresholdPercent;
             SupervisionEnabledToggle.IsChecked = s.AgentSupervisionEnabled;

@@ -217,7 +217,7 @@ public sealed partial class MainViewModel
         if (targets.Count == 0)
             throw MissingBridgeRecipient(sender, bridge, recipient);
         var count = _bridgeMcpSends.GetValueOrDefault(sender);
-        if (count >= bridge.Peers.Limits.MaxBlocksPerTurn)
+        if (count >= BridgeMessageTurnLimit(sender, targets, bridge.Peers.Limits.MaxBlocksPerTurn))
             throw new StatusValidationException("This turn's message limit was reached. Continue your task; avoid acknowledgment loops.");
         var from = BridgeNumberOf(sender);
         var hop = _peerHop.GetValueOrDefault(sender) + 1;

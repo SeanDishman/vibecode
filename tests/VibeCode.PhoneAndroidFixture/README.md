@@ -20,4 +20,4 @@ $gradle = Get-ChildItem artifacts/gradle/gradle-*/bin/gradle.bat | Select-Object
 & $gradle.FullName -p mobile/VibeCodeMobile :app:testDebugUnitTest --tests '*DesktopRelayTest' --rerun
 ```
 
-The test reads the enrollment from a desktop-generated APK, opens the Android SSH tunnel, checks both comparison codes, approves the request through the pinned local fixture controls, and sends a signed message to the test chat. It also checks that the enrollment cannot be claimed again. Stop the fixture with Ctrl+C and discard its files and temporary server after the run.
+The test reads the enrollment from a desktop-generated APK, opens the Android SSH tunnel, compares the codes, and approves the request. The paired phone toggles Team and Swarm, then sends a signed message to the test chat. A second enrollment attempt is rejected. Stop the fixture with Ctrl+C and discard its files and temporary server after the run.

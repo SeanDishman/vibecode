@@ -1028,7 +1028,8 @@ public sealed class PhoneBridgeService : Observable
                 "effort" when request.Method == "POST" => await SetEffortAsync(id, request).ConfigureAwait(false),
                 "mode" when request.Method == "POST" => await SetModeAsync(id, request).ConfigureAwait(false),
                 "fast" when request.Method == "POST" => await SetFastAsync(id, request).ConfigureAwait(false),
-                "team" when request.Method == "POST" => await SetTeamAsync(id, request).ConfigureAwait(false),
+                "team" when request.Method == "POST" => await SetTeamAsync(id, request, swarm: false).ConfigureAwait(false),
+                "swarm" when request.Method == "POST" => await SetTeamAsync(id, request, swarm: true).ConfigureAwait(false),
                 "queue" when request.Method == "POST" => await QueueAsync(id, request).ConfigureAwait(false),
                 "pin" when request.Method == "POST" => await PinAsync(id).ConfigureAwait(false),
                 "title" when request.Method == "POST" => await TitleAsync(id, request).ConfigureAwait(false),
@@ -1337,22 +1338,23 @@ public sealed class PhoneBridgeService : Observable
 
     /// <summary>The composer's robot (agent team) and three-agent (swarm) switches, through the desktop's own setters,
     /// so a phone tap does exactly what the click does: the whole team flips together and the swarm needs the robot.</summary>
-    private async Task<Response> SetTeamAsync(string id, Request request)
+    private async Task<Response> SetTeamAsync(string id, Request request, bool swarm)
     {
         var on = Body(request)?["on"]?.GetValue<bool>() ?? false;
         var state = await OnUi(vm =>
         {
             var chat = vm.PhoneChats().FirstOrDefault(c => c.BridgeId == id);
             if (chat is null) return (int?)null;
-            if (on && !chat.ShowAgentTeamToggle) return 409;
-            vm.SetAgentTeamMode(chat, on);
-            return chat.AgentTeamMode == on ? 200 : 409;
+            if (on && !(swarm ? chat.ShowAgentSwarmToggle : chat.ShowAgentTeamToggle)) return 409;
+            if (swarm) vm.SetAgentTeamSwarmMode(chat, on);
+            else vm.SetAgentTeamMode(chat, on);
+            return (swarm ? chat.AgentTeamSwarmMode : chat.AgentTeamMode) == on ? 200 : 409;
         }).ConfigureAwait(false);
         return state switch
         {
             null => Fail(404, "unknown chat"),
             200 => Json(new JsonObject { ["ok"] = true, ["on"] = on }),
-            _ => Fail(409, "this chat cannot run as an agent team"),
+            _ => Fail(409, swarm ? "turn the agent team on before the swarm" : "this chat cannot run as an agent team"),
         };
     }
 

@@ -40,6 +40,7 @@ public sealed class OpenChatState
     public bool ExcludeFromMemory { get; set; }
     /// <summary>The composer's robot toggle: a prompt sent while this chat is busy brings in a new agent of its model.</summary>
     public bool AgentTeamMode { get; set; }
+    public bool AgentTeamSwarmMode { get; set; }
     /// <summary>The account the robot's new agents join on, picked from its right-click menu. Null is automatic.</summary>
     public string? AgentTeamAccountId { get; set; }
     /// <summary>The name this chat's agent picked for itself while the robot toggle was on.</summary>
@@ -94,6 +95,7 @@ public sealed class SavedBridgePane
     public string? AgentTeamAnchorId { get; set; }
     /// <summary>That team's robot switch, so a restored team keeps summoning (or keeps it off).</summary>
     public bool AgentTeamMode { get; set; }
+    public bool AgentTeamSwarmMode { get; set; }
     /// <summary>The account that team's new agents join on (see <see cref="OpenChatState.AgentTeamAccountId"/>).</summary>
     public string? AgentTeamAccountId { get; set; }
 }
@@ -165,12 +167,14 @@ public sealed class SavedBridgeState
     public bool AgentTeam { get; set; }
     /// <summary>Whether the robot toggle was still on, so the restored team keeps summoning (or keeps it off).</summary>
     public bool AgentTeamMode { get; set; }
+    public bool AgentTeamSwarmMode { get; set; }
     /// <summary>The account the team's new agents join on (see <see cref="OpenChatState.AgentTeamAccountId"/>).</summary>
     public string? AgentTeamAccountId { get; set; }
     public string? HostAgentTeamName { get; set; }
     /// <summary>The host's team inside this classic Bridge, as <see cref="SavedBridgePane.AgentTeamAnchorId"/>.</summary>
     public string? HostAgentTeamAnchorId { get; set; }
     public bool HostAgentTeamMode { get; set; }
+    public bool HostAgentTeamSwarmMode { get; set; }
     public string? HostAgentTeamAccountId { get; set; }
     public string? SelectedTerminalSessionId { get; set; }
     public string? HostActivitySummary { get; set; }
@@ -376,6 +380,15 @@ public sealed partial class AppSettings
     /// processes, but each remembers a different selected chat; account and settings controls remain primary-only.</summary>
     public bool DualMonitorDoubleSessions { get; set; }
     private int _bridgeAgentLimit = BridgeAgentPolicy.DefaultAgentLimit;
+    private int _agentTeamSwarmCount = AgentSwarmPolicy.DefaultCount;
+    /// <summary>Default swarm choice for new chats. Changing it also updates open regular teams.</summary>
+    public bool AgentTeamSwarmEnabled { get; set; }
+    /// <summary>Members receiving each prompt when a team's swarm toggle is on.</summary>
+    public int AgentTeamSwarmCount
+    {
+        get => _agentTeamSwarmCount;
+        set => _agentTeamSwarmCount = AgentSwarmPolicy.ClampCount(value);
+    }
     /// <summary>Maximum root agents a Bridge may grow to. The setter clamps hand-edited settings on deserialize too.</summary>
     public int BridgeAgentLimit
     {

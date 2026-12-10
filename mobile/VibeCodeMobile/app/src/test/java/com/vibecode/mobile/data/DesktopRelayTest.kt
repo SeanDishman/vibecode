@@ -61,11 +61,22 @@ class DesktopRelayTest {
             val paired = JSONObject(result.body)
             val token = paired.getString("token")
             val epoch = JSONObject(exchange("GET", "/api/ping").body).getString("authEpoch")
-            val path = "/api/chats/${fixture.getString("chatId")}/send"
-            val message = JSONObject().put("text", "Public relay test").toString().toByteArray()
-            val headers = DeviceIdentity.signRequest("POST", path, message, token, epoch, key.private) +
-                ("Authorization" to "Bearer $token")
-            assertEquals(200, exchange("POST", path, message, headers).status)
+            val chat = "/api/chats/${fixture.getString("chatId")}"
+            fun post(action: String, payload: JSONObject): Int {
+                val path = "$chat/$action"
+                val body = payload.toString().toByteArray()
+                val headers = DeviceIdentity.signRequest("POST", path, body, token, epoch, key.private) +
+                    ("Authorization" to "Bearer $token")
+                return exchange("POST", path, body, headers).status
+            }
+            val on = JSONObject().put("on", true)
+            val off = JSONObject().put("on", false)
+            assertEquals(409, post("swarm", on))
+            assertEquals(200, post("team", on))
+            assertEquals(200, post("swarm", on))
+            assertEquals(200, post("swarm", off))
+            assertEquals(200, post("team", off))
+            assertEquals(200, post("send", JSONObject().put("text", "Public relay test")))
             assertEquals(1, control("state").getInt("sends"))
             assertEquals(403, exchange("POST", "/api/enroll", enrollment).status)
         } finally {

@@ -27,6 +27,7 @@ public sealed partial class MainViewModel
             : new List<ChatViewModel> { chat };
         foreach (var pane in panes)
         {
+            if (on && !pane.AgentTeamMode && !pane.AgentTeamSwarmChosen) pane.AgentTeamSwarmMode = false;
             pane.AgentTeamMode = on;
         }
         RequestSave();
@@ -81,6 +82,7 @@ public sealed partial class MainViewModel
 
         var live = TryGetLiveBridge(origin, out var bridge);
         if (live && !bridge.Panes.All(p => p.ShowAgentTeamToggle)) return origin.Send(text, atts);   // Advanced Bridge roles
+        if (origin.AgentTeamSwarmMode) return SendToAgentSwarm(origin, text, atts);
         // A classic Bridge stays a classic Bridge: the robot grows a team inside the pane it was turned on in.
         if (live && !IsAgentTeamRoster(bridge.Panes)) return SendToPaneTeam(origin, bridge, text, atts);
         if (!live && !HasSavedBridgeFor(origin) && (origin.IsFreshForAgentTeam || origin.IsAvailableForAgentTeamPrompt))
@@ -215,6 +217,23 @@ public sealed partial class MainViewModel
     private bool SummonTeammate(ChatViewModel origin, LiveBridge? target, IReadOnlyList<ChatViewModel> panes, string board,
         string text, IReadOnlyList<Attachment>? atts, ChatViewModel? teamAnchor = null, BridgeAgentConfiguration? configuration = null)
     {
+        var agent = PrepareTeammate(origin, target, panes, board, teamAnchor, configuration);
+        if (agent is null) return RefuseAllBusy(origin, panes, paneTeam: teamAnchor is not null);
+        var team = teamAnchor is null ? panes : PaneTeam(teamAnchor, PanesFor(target));
+        if (agent.SendAgentTeamPrompt(text, atts))
+        {
+            TellUnnamedTeammates(agent, team);
+            NoteBridgeActivity(target);
+            SaveBridge(PanesFor(target), board);
+            return true;
+        }
+        origin.Items.Add(new BannerItem { Level = "error", Text = $"{agent.AgentDisplay} agent #{agent.AgentTeamNumber} could not take the prompt. It is still in the composer." });
+        return false;
+    }
+
+    private ChatViewModel? PrepareTeammate(ChatViewModel origin, LiveBridge? target, IReadOnlyList<ChatViewModel> panes,
+        string board, ChatViewModel? teamAnchor = null, BridgeAgentConfiguration? configuration = null, bool swarm = false)
+    {
         // The account picked from the robot's right-click menu; otherwise the origin's own, or past the pacing threshold
         // another usable one. On another account no teammate's session lives to fork.
         var chosen = ChosenTeamAccount(origin);
@@ -241,7 +260,7 @@ public sealed partial class MainViewModel
             context = string.Join("\n", new[] { AgentTeamPolicy.TeamChat(TeamEntries(panes)), saved }.Where(part => part.Length > 0));
         }
         var agent = AddBridgeAgent(origin.Provider, target, origin, null, configuration, accountId: accountId, forkFrom: source, teamAnchor: teamAnchor);
-        if (agent is null) return RefuseAllBusy(origin, panes, paneTeam: teamAnchor is not null);
+        if (agent is null) return null;
         // A parked roster is not reconciled by the on-screen refresh, so number the newcomer's team here.
         AssignTeamSeats(PanesFor(target));
         // The team as it is now, newcomer included; for a whole-Bridge team that is the live roster itself.
@@ -250,7 +269,7 @@ public sealed partial class MainViewModel
         // A copy of a teammate past the fork ceiling is compacted before the newcomer's first prompt, which waits behind it.
         if (compactFirst) agent.CompactCopyBeforeFirstPrompt();
         agent.Prelude = AgentTeamPolicy.JoinNote(agent.Provider, agent.AgentTeamNumber, team.Count, context,
-            source is null ? null : TeamSpeaker(source), NameHint(agent));
+            source is null ? null : TeamSpeaker(source), NameHint(agent), swarm);
 
 
         {
@@ -262,15 +281,7 @@ public sealed partial class MainViewModel
             });
         }
         MarkTeamSeen(agent, team);
-        if (agent.SendAgentTeamPrompt(text, atts))
-        {
-            TellUnnamedTeammates(agent, team);
-            NoteBridgeActivity(target);
-            SaveBridge(PanesFor(target), board);
-            return true;
-        }
-        origin.Items.Add(new BannerItem { Level = "error", Text = $"{agent.AgentDisplay} agent #{agent.AgentTeamNumber} could not take the prompt. It is still in the composer." });
-        return false;
+        return agent;
     }
 
     /// <summary>A teammate still without a name - usually the team's first agent, busy since before anyone joined - learns at
@@ -453,6 +464,28 @@ public sealed partial class MainViewModel
         }
         if (ReferenceEquals(target, SecondaryBridge)) SecondaryShowBridge = true;
         RaiseSecondaryBridgeUi();
+    }
+
+    private static void TakeComposerSettings(ChatViewModel taker, ChatViewModel composer)
+    {
+        if (ReferenceEquals(taker, composer) || taker.Status == "closed" || taker.IsRemovedProvider
+            || !string.Equals(taker.Provider, composer.Provider, StringComparison.OrdinalIgnoreCase)) return;
+        // Applying normalizes against the provider's catalog, the same lookup as here; a model it does not list - a
+        // gateway's own, or another GLM service's - would come out as some other model. Leave such an agent alone.
+        var chosen = composer.ChosenModel;
+        var models = BridgeAgentConfigurationPolicy.ModelsFor(composer.Provider);
+        var listed = string.IsNullOrEmpty(chosen) || chosen.Equals("default", StringComparison.OrdinalIgnoreCase)
+            || models.Any(row => string.Equals(row.Value, chosen, StringComparison.OrdinalIgnoreCase)
+                                 || string.Equals(row.ResolvedModel, chosen, StringComparison.OrdinalIgnoreCase))
+            || composer.IsClaude && ClaudeModelCatalog.ForAlias(chosen) is { } alias
+               && models.Any(row => string.Equals(row.Value, alias.Id, StringComparison.OrdinalIgnoreCase));
+        if (!listed) return;
+        // Compared as the catalog spells them, so "opus" and "claude-opus-5-5" agree and a speed the model cannot use
+        // does not count as a difference.
+        var wanted = BridgeAgentConfigurationPolicy.Normalize(
+            BridgeAgentConfigurationPolicy.From(composer) with { ReviewLevel = taker.BridgeReviewLevel });
+        if (BridgeAgentConfigurationPolicy.Normalize(BridgeAgentConfigurationPolicy.From(taker)) == wanted) return;
+        taker.ApplyBridgeConfiguration(wanted);
     }
 
     /// <summary>A free agent takes the prompt, with everything its teammates were asked, said and did since it last
@@ -798,6 +831,7 @@ public sealed partial class MainViewModel
     private static void CopyAgentTeamState(ChatViewModel source, ChatViewModel target)
     {
         target.AgentTeamMode = source.AgentTeamMode;
+        target.AgentTeamSwarmMode = source.AgentTeamSwarmMode;
         target.AgentTeamAccountId = source.AgentTeamAccountId;
         target.IsAgentTeamMember = source.IsAgentTeamMember;
         target.AgentTeamAnchorId = source.AgentTeamAnchorId;

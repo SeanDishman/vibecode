@@ -1,10 +1,8 @@
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
@@ -49,10 +47,7 @@ internal static class Program
         AppSettings.Current.SecondBrainEnabled = false;
         var workspace = Path.Combine(data, "synthetic-project");
         Directory.CreateDirectory(workspace);
-        vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        Set(vm, "<Chats>k__BackingField", new ObservableCollection<ChatViewModel>());
-        Set(vm, "<Projects>k__BackingField", new ObservableCollection<ProjectVm>());
-        Set(vm, "<RecentProjects>k__BackingField", new ObservableCollection<ProjectVm>());
+        vm = new MainViewModel();
         Set(vm, "<DefaultCwd>k__BackingField", workspace);
         chat = new ChatViewModel(workspace, title: "Isolated .NET bridge", accountId: "fixture-no-account", provider: "codex");
         session = new FixtureSession(chat);

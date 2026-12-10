@@ -878,6 +878,7 @@ public sealed partial class MainViewModel : Observable
         c.MessageSent += () =>
         {
             _bridgeMcpSends.Remove(c);
+            _agentSwarmAssignments.Remove(c);
             if (!c.IsPeerNotificationTurn && c.Items.OfType<UserItem>().LastOrDefault()?.AgentKind != "Coordination update")
                 InvalidateBridgeReview(c);
             c.RecordUserActivity();
@@ -896,6 +897,7 @@ public sealed partial class MainViewModel : Observable
                 RequestSave();
             }
             if (e.PropertyName is nameof(ChatViewModel.LastActivityAt) or nameof(ChatViewModel.LastAgentActivityAt)) RequestSave();
+            if (e.PropertyName == nameof(ChatViewModel.AgentTeamSwarmMode)) RequestSave();
             if (e.PropertyName == nameof(ChatViewModel.SessionId))
             {
                 c.RememberChatMetadata();
@@ -998,6 +1000,7 @@ public sealed partial class MainViewModel : Observable
                 Goal = c.Goal,
                 ExcludeFromMemory = c.ExcludeFromMemory,
                 AgentTeamMode = c.AgentTeamMode,
+                AgentTeamSwarmMode = c.AgentTeamSwarmMode,
                 AgentTeamAccountId = c.AgentTeamAccountId,
                 AgentTeamName = NullIfEmpty(c.AgentTeamName),
             })
@@ -1130,6 +1133,10 @@ public sealed partial class MainViewModel : Observable
                 if (oc.SessionId is null || !AppSettings.Current.ChatMetadata.ContainsKey(ChatMetadata.Key(chat.Provider, oc.SessionId)))
                     chat.RestoreChatMetadata(oc.Metadata);
                 chat.RestoreGoal(oc.Goal);
+                chat.AgentTeamMode = oc.AgentTeamMode;
+                chat.AgentTeamSwarmMode = oc.AgentTeamSwarmMode;
+                chat.AgentTeamAccountId = oc.AgentTeamAccountId;
+                chat.AgentTeamName = AgentTeamPolicy.NormalizeName(oc.AgentTeamName) ?? "";
                 // Put the chat back in the mode it was left in. SetMode (not the property) because the provider's
                 // init event reports the CLI's own mode and overwrites anything the pane hasn't registered as a
                 // deliberate choice - which is exactly how every restored chat used to come back on "ask".
@@ -1544,8 +1551,10 @@ public sealed partial class MainViewModel : Observable
         {
             var agents = bridge.Panes;
             if (agents.Count == 0) continue;
+            var isTeam = agents.All(agent => agent.IsAgentTeamMember);
+            var swarm = isTeam && agents.Any(agent => agent.AgentTeamSwarmMode);
             var team = new PhoneTeam(agents[0].BridgeAgentId[..12],
-                agents.All(agent => agent.IsAgentTeamMember) ? "Agent team" : "Bridge", false, agents.Count);
+                swarm ? "Agent swarm" : isTeam ? "Agent team" : "Bridge", swarm, agents.Count);
             foreach (var agent in agents) membership[agent] = team;
         }
         return membership;
@@ -2281,6 +2290,7 @@ public sealed partial class MainViewModel : Observable
         {
             chat.IsAgentTeamMember = true;
             chat.AgentTeamMode = team.AgentTeamMode;
+            chat.AgentTeamSwarmMode = team.AgentTeamSwarmMode;
             chat.AgentTeamAccountId = team.AgentTeamAccountId;
             chat.AgentTeamAnchorId = team.AgentTeamAnchorId;
             chat.BridgeSingleTerminal = team.AgentTeamAnchorId is null || host.BridgeSingleTerminal;
@@ -3151,6 +3161,7 @@ public sealed partial class MainViewModel : Observable
                 AgentTeamName = NullIfEmpty(p.AgentTeamName),
                 AgentTeamAnchorId = p.AgentTeamAnchorId,
                 AgentTeamMode = p.AgentTeamAnchorId is not null && p.AgentTeamMode,
+                AgentTeamSwarmMode = p.AgentTeamSwarmMode,
                 AgentTeamAccountId = p.AgentTeamAnchorId is not null ? p.AgentTeamAccountId : null,
             })
             .ToList();
@@ -3180,10 +3191,12 @@ public sealed partial class MainViewModel : Observable
             // Only a Bridge that IS one team saves as one; a classic Bridge's own teams travel pane by pane.
             AgentTeam = IsAgentTeamRoster(panes),
             AgentTeamMode = IsAgentTeamRoster(panes) && host.AgentTeamMode,
+            AgentTeamSwarmMode = IsAgentTeamRoster(panes) && host.AgentTeamSwarmMode,
             AgentTeamAccountId = IsAgentTeamRoster(panes) ? host.AgentTeamAccountId : null,
             HostAgentTeamName = NullIfEmpty(host.AgentTeamName),
             HostAgentTeamAnchorId = host.AgentTeamAnchorId,
             HostAgentTeamMode = host.AgentTeamAnchorId is not null && host.AgentTeamMode,
+            HostAgentTeamSwarmMode = host.AgentTeamAnchorId is not null && host.AgentTeamSwarmMode,
             HostAgentTeamAccountId = host.AgentTeamAnchorId is not null ? host.AgentTeamAccountId : null,
             SelectedTerminalSessionId = panes.FirstOrDefault(p => p.BridgeTerminalSelected)?.SessionId,
             HostActivitySummary = host.BridgeActivitySummary,
@@ -3240,6 +3253,7 @@ public sealed partial class MainViewModel : Observable
         if (s.AgentTeam)
         {
             host.AgentTeamMode = s.AgentTeamMode;
+            host.AgentTeamSwarmMode = s.AgentTeamSwarmMode;
             host.AgentTeamAccountId = s.AgentTeamAccountId;
             host.AgentTeamName = AgentTeamPolicy.NormalizeName(s.HostAgentTeamName) ?? host.AgentTeamName;
         }
@@ -3248,6 +3262,7 @@ public sealed partial class MainViewModel : Observable
             // The host leads (or belongs to) a team inside this classic Bridge; the rest of the Bridge is untouched.
             host.AgentTeamAnchorId = hostTeam;
             host.AgentTeamMode = s.HostAgentTeamMode;
+            host.AgentTeamSwarmMode = s.HostAgentTeamSwarmMode;
             host.AgentTeamAccountId = s.HostAgentTeamAccountId;
             host.AgentTeamName = AgentTeamPolicy.NormalizeName(s.HostAgentTeamName) ?? host.AgentTeamName;
         }
@@ -3317,6 +3332,7 @@ public sealed partial class MainViewModel : Observable
             if (s.AgentTeam)
             {
                 chat.AgentTeamMode = s.AgentTeamMode;
+                chat.AgentTeamSwarmMode = s.AgentTeamSwarmMode;
                 chat.AgentTeamAccountId = s.AgentTeamAccountId;
                 chat.AgentTeamName = AgentTeamPolicy.NormalizeName(pane.AgentTeamName) ?? "";
                 chat.SettleAgentTeamTitle();
@@ -3325,6 +3341,7 @@ public sealed partial class MainViewModel : Observable
             {
                 chat.AgentTeamAnchorId = paneTeam;
                 chat.AgentTeamMode = pane.AgentTeamMode;
+                chat.AgentTeamSwarmMode = pane.AgentTeamSwarmMode;
                 chat.AgentTeamAccountId = pane.AgentTeamAccountId;
                 chat.AgentTeamName = AgentTeamPolicy.NormalizeName(pane.AgentTeamName) ?? "";
                 if (paneTeam != chat.BridgeAgentId) chat.SettleAgentTeamTitle();

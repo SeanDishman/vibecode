@@ -47,6 +47,7 @@ public sealed partial class BridgeSharedTerminalViewModel : Observable, IDisposa
             (!entry.Owner.IsLoadingHistory || entry.Item is UserItem { IsLocalSubmission: true } or QueuedItem) &&
             (_reviewing is null || ReferenceEquals(entry.Owner, _reviewing)) };
         Activity.CollectionChanged += OnActivityChanged;
+        AppSettings.Changed += OnSwarmSettingsChanged;
         // The footer's shortened forms change exactly when the full ones do.
         PropertyChanged += (_, e) =>
         {
@@ -88,6 +89,7 @@ public sealed partial class BridgeSharedTerminalViewModel : Observable, IDisposa
     /// one pane's team inside a classic Bridge (whose other panes don't count against it).</summary>
     public string TeamRoutingText => Target is not { } target ? ""
         : !target.AgentTeamMode ? $"Robot off · {target.BridgeTerminalIdentity} replies"
+        : target.AgentTeamSwarmMode ? $"Swarm · {AppSettings.Current.AgentTeamSwarmCount} agents per prompt"
         : ChatViewModel.NextFreeTeammate(TeamInOrder) is { } free ? $"Next prompt → {free.BridgeTerminalIdentity}"
         : BridgeAgentPolicy.CanAdd(Agents.Count, AppSettings.Current.BridgeAgentLimit) ? "All busy · next prompt brings a new agent"
         : "All agents busy";
@@ -96,6 +98,7 @@ public sealed partial class BridgeSharedTerminalViewModel : Observable, IDisposa
     /// the composer says less rather than wrapping onto a second line.</summary>
     public string TeamRoutingShortText => Target is not { } target ? ""
         : !target.AgentTeamMode ? "Robot off"
+        : target.AgentTeamSwarmMode ? $"Swarm · {AppSettings.Current.AgentTeamSwarmCount} agents"
         : ChatViewModel.NextFreeTeammate(TeamInOrder) is { } free ? $"Next → {free.BridgeTerminalIdentity}"
         : "All busy";
 
@@ -480,7 +483,7 @@ public sealed partial class BridgeSharedTerminalViewModel : Observable, IDisposa
             }
             Raise(nameof(TeamRoutingText));
         }
-        if (ReferenceEquals(sender, Target) && e.PropertyName is nameof(ChatViewModel.AgentTeamMode)) Raise(nameof(TeamRoutingText));
+        if (ReferenceEquals(sender, Target) && e.PropertyName is nameof(ChatViewModel.AgentTeamMode) or nameof(ChatViewModel.AgentTeamSwarmMode)) Raise(nameof(TeamRoutingText));
         // Who takes the next prompt, and whether the header shows a team at all, follow every agent's own state.
         if (IsAgentTeam && e.PropertyName is nameof(ChatViewModel.Status) or nameof(ChatViewModel.HasQueued)
             or nameof(ChatViewModel.AgentTeamName) or nameof(ChatViewModel.BridgeLabel) or null or "")
@@ -504,6 +507,7 @@ public sealed partial class BridgeSharedTerminalViewModel : Observable, IDisposa
 
     public void Dispose()
     {
+        AppSettings.Changed -= OnSwarmSettingsChanged;
         Activity.CollectionChanged -= OnActivityChanged;
         _flushTimer?.Stop();
         _pending.Clear();
@@ -518,6 +522,8 @@ public sealed partial class BridgeSharedTerminalViewModel : Observable, IDisposa
         Entries.Clear();
         RefreshUsage();
     }
+
+    private void OnSwarmSettingsChanged() => Raise(nameof(TeamRoutingText));
 }
 
 public sealed class BridgeTranscriptEntry : ItemVm

@@ -28,7 +28,7 @@ Windows 10/11 x64 is supported. The managed CLI installer runs for your Windows 
 
 **One chat, with the details visible.** Stream responses and reasoning, inspect tool calls and file changes, attach files, queue follow-ups, and choose the model and reasoning level for each chat. Saved conversations and recovery checkpoints help you pick work back up.
 
-**Several agents, one project.** Bridges put agents side by side with task names, activity, messages, and per-agent accounts. Advanced Bridges add orchestrators, workers, dependencies, and review settings. Agent teams can also share a terminal. Type `/announce` followed by a message to reach every agent in the current chat or Bridge. [Managed worker controls](docs/managed-worker-controls.md)
+**Several agents, one project.** Bridges put agents side by side with task names, activity, messages, and per-agent accounts. Advanced Bridges add orchestrators, workers, dependencies, and review settings. Agent teams can also share a terminal. With Agent Team on, turn on **Agent Swarm** to give the same prompt to several teammates. Choose the group size under **Settings > Bridge & agents**. Type `/announce` followed by a message to reach every agent in the current chat or Bridge. [Managed worker controls](docs/managed-worker-controls.md)
 
 **Your development tools.** Connect MCP servers in Settings, inspect the tools an agent uses, and handle approvals in the conversation. The app includes a file viewer, task checklists, per-turn file undo, and controls to stop or steer work.
 

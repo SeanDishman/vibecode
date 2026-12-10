@@ -108,6 +108,7 @@ public sealed partial class MainViewModel
         _peerHop.Remove(pane);
         _peerSentLastTurn.Remove(pane);
         _bridgeMcpSends.Remove(pane);
+        _agentSwarmAssignments.Remove(pane);
         pane.ClearPeerMailbox();
     }
 }

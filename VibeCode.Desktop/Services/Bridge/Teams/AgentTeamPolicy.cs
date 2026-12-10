@@ -40,7 +40,7 @@ public static class AgentTeamPolicy
               "bridge_list_agents), while that roster's number counts the whole Bridge, so call agents by name."
             : " This Bridge is an agent team: the user's prompts from the chat's robot toggle go to a free teammate, and a " +
               "fresh AI of the same model joins this one shared terminal only when every agent is busy.") +
-        " Each teammate owns the prompts it " +
+        " A [BRIDGE SWARM] note assigns the same prompt to the listed members. Coordinate that shared work. Otherwise each teammate owns the prompts it " +
         "receives. The user reads every agent's messages in one transcript, labelled by name.\n" +
         "- Name yourself first: call " + BridgeMcpTools.AgentNameToolName + " once with a short one-word name that no agent in " +
         "any Bridge already uses (choose it yourself; names live in one registry and a taken one is refused), and keep it. " +
@@ -48,7 +48,7 @@ public static class AgentTeamPolicy
         "- Announce: set your bridge_set_task_title, then open your reply with ONE line saying who you are and what you are taking, " +
         "naming any teammate whose work touches yours, e.g. \"Nova here, taking the login bug. Pixel is on the API, so I'll stay out of server/.\" " +
         "Read bridge_list_agents before that line so it reflects what teammates are actually doing.\n" +
-        "- Work only on your own prompt. Never redo, revert or take over a teammate's work. Before editing code a teammate may be " +
+        "- Work on your assigned prompt, sharing it with the listed members when it is a swarm. Never redo, revert or take over a teammate's work. Before editing code a teammate may be " +
         "changing, check bridge_file_edits or bridge_agent_status, and if you overlap send that teammate one short bridge_send_message.\n" +
         "- Shared context: every prompt you receive carries what teammates were asked, said and did since you last heard (" +
         UpdateHeader + "); use bridge_read_chat for any teammate's full conversation.\n" +
@@ -69,9 +69,9 @@ public static class AgentTeamPolicy
     /// latest request above is still that agent's. <paramref name="number"/> counts within the team, so the second agent
     /// in a classic Bridge pane is #2 however many agents the rest of the Bridge has.</summary>
     public static string JoinNote(string provider, int number, int teamSize, string teamContext, string? forkedFrom = null,
-        string nameHint = "") =>
+        string nameHint = "", bool swarm = false) =>
         Header + $"\nYou were just summoned as agent #{number} of {teamSize} in this agent team by the user's new prompt below, " +
-        "because every teammate is busy with its own prompt. " +
+        (swarm ? "to join the shared assignment below. " : "because every teammate is busy with its own prompt. ") +
         (forkedFrom is null ? "" :
             CopiedConversationMarker + $"{forkedFrom}'s conversation, so everything above is the team's shared history. You are not " +
             $"{forkedFrom}, and the latest request above is still {forkedFrom}'s: do not continue or redo it. Your task is only the prompt below. ") +

@@ -172,6 +172,18 @@ internal static partial class Program
                 Console.WriteLine($"PASS: {_checks} bridge setup startup and capacity checks. No live model calls.");
                 return 0;
             }
+            if (args.Contains("--agent-swarm-only"))
+            {
+                VerifyAgentSwarm();
+                Console.WriteLine($"PASS: {_checks} Agent Swarm checks.");
+                return 0;
+            }
+            if (args.Contains("--phone-team-only"))
+            {
+                VerifyPhoneNewAgentTeam();
+                Console.WriteLine($"PASS: {_checks} phone team controls.");
+                return 0;
+            }
             if (args.Contains("--announce-only"))
             {
                 VerifyAnnounceCommand();

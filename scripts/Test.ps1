@@ -44,6 +44,8 @@ try {
     Invoke-Regression VibeCode.PhoneMirrorTests
     Invoke-Regression VibeCode.PhoneSecurityTests
     Invoke-Regression VibeCode.BridgeTerminalTests
+    Invoke-Regression VibeCode.BridgeTerminalTests @('--agent-swarm-only')
+    Invoke-Regression VibeCode.BridgeTerminalTests @('--phone-team-only')
     Invoke-Regression VibeCode.BridgeTerminalTests @('--cli-setup-only')
     Invoke-Regression VibeCode.BridgeTerminalTests @('--removed-gemini-only')
     Invoke-Regression VibeCode.BridgeTerminalTests @('--worker-controls-only')
