@@ -27,7 +27,7 @@ This builds an unsigned release APK and copies it to the desktop's ignored build
 
 ## Sign an installable generic app
 
-Create a signing key and an untracked `VibeCodeMobile/keystore.properties` file with your own values:
+Create a signing key and an untracked `android/keystore.properties` file with your own values:
 
 ```properties
 storeFile=/path/to/your/release-key.jks
@@ -40,7 +40,7 @@ After running the template build once, use its cached Gradle distribution from t
 
 ```powershell
 $gradle = Get-Item artifacts/gradle/gradle-*/bin/gradle.bat | Select-Object -First 1
-& $gradle.FullName -p mobile/VibeCodeMobile :app:assembleRelease
+& $gradle.FullName -p mobile/android :app:assembleRelease
 ```
 
-The Android project also supports an installed Gradle matching `gradle/wrapper/gradle-wrapper.properties`. Running `gradle wrapper` from `mobile/VibeCodeMobile` generates the local JAR for the standard `gradlew` launchers. Signing keys and personalized enrollment data belong outside Git.
+The Android project also supports an installed Gradle matching `gradle/wrapper/gradle-wrapper.properties`. Running `gradle wrapper` from `mobile/android` generates the local JAR for the standard `gradlew` launchers. Signing keys and personalized enrollment data belong outside Git.

@@ -10,4 +10,4 @@ Stopping is allowed before scope agreement. Restarting still requires the team's
 
 Stop uses the provider's interrupt mechanism. It does not close a pane, delete history, undo file changes, or forcibly kill external processes. A provider that has not acknowledged the interrupt remains busy and cannot race a replacement turn.
 
-Regression checks: run `VibeCode.BridgeTerminalTests --worker-controls-only` after rebuilding its project. This covers ownership isolation, durable state, queued input, preparation races, storage failures and an offline CLI process using the production Codex adapter. No live model requests are needed.
+Regression checks: run `dotnet run --project tests/agents/bridge-terminal -- --worker-controls-only` after rebuilding its project. This covers ownership isolation, durable state, queued input, preparation races, storage failures and an offline CLI process using the production Codex adapter. No live model requests are needed.

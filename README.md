@@ -74,15 +74,16 @@ With **Run in background** enabled, closing the window leaves work in the system
 
 | Looking for | Start here |
 | --- | --- |
-| Desktop startup and application resources | [VibeCode.Desktop](VibeCode.Desktop/) |
-| Main window, settings, and desktop dialogs | [Windows](VibeCode.Desktop/Windows/) |
-| Chat transcript, composer, and conversation state | [UI/Chat](VibeCode.Desktop/UI/Chat/) |
-| Chat switching, projects, and team coordination | [UI/Workspace](VibeCode.Desktop/UI/Workspace/) and [Services/Bridge](VibeCode.Desktop/Services/Bridge/) |
-| Usage dashboards and workflow views | [UI/Telemetry](VibeCode.Desktop/UI/Telemetry/) |
-| Provider sessions and application services | [Protocol](VibeCode.Desktop/Protocol/) and [Services](VibeCode.Desktop/Services/) |
-| Agent status and MCP tools | [VibeCode.AgentStatus.Mcp](VibeCode.AgentStatus.Mcp/) |
-| Android companion | [mobile](mobile/) |
-| Regression tests and build commands | [tests](tests/) and [scripts](scripts/) |
+| Desktop startup and application resources | [Desktop app](src/desktop/) |
+| Main window, settings, and desktop dialogs | [Windows](src/desktop/Windows/) |
+| Chat transcript, composer, and conversation state | [UI/Chat](src/desktop/UI/Chat/) |
+| Chat switching, projects, and team coordination | [UI/Workspace](src/desktop/UI/Workspace/) and [Services/Bridge](src/desktop/Services/Bridge/) |
+| Usage dashboards and workflow views | [UI/Telemetry](src/desktop/UI/Telemetry/) |
+| Provider sessions and application services | [Protocol](src/desktop/Protocol/) and [Services](src/desktop/Services/) |
+| Agent status and MCP tools | [Agent status server](src/agent-status/) |
+| Android companion | [Android app](mobile/android/) and [phone setup guide](mobile/) |
+| Regression tests | [Agents](tests/agents/), [chat](tests/chat/), [desktop](tests/desktop/), [phone](tests/phone/), and [providers](tests/providers/) |
+| Build, test, and packaging commands | [scripts](scripts/) |
 
 ## Build it yourself
 
@@ -98,7 +99,7 @@ cd vibecode
 The publish script writes a self-contained app to `artifacts/windows-x64/`. To run from source:
 
 ```powershell
-dotnet run --project VibeCode.Desktop
+dotnet run --project src/desktop
 ```
 
 The regression suite uses isolated accounts and local provider fixtures. It covers the public provider catalog, approvals, account selection, chat UI, bridges, usage, Terminal, workflow telemetry, and undo without paid model calls.
@@ -106,12 +107,12 @@ The regression suite uses isolated accounts and local provider fixtures. It cove
 To exercise the official CLI downloads in a temporary directory without signing in:
 
 ```powershell
-dotnet run --project tests/VibeCode.CliInstallTests -- --install
+dotnet run --project tests/providers/cli-installation -- --install
 ```
 
 ### Optional Android build
 
-Install JDK 17 and the Android SDK specified by `mobile/VibeCodeMobile/app/build.gradle.kts`, then run:
+Install JDK 17 and the Android SDK specified by `mobile/android/app/build.gradle.kts`, then run:
 
 ```powershell
 ./scripts/Build-Mobile.ps1

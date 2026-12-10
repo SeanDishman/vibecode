@@ -28,7 +28,7 @@ jobs:
         shell: pwsh
         run: ./scripts/Build-Mobile.ps1
       - name: Test the phone server
-        run: node --test mobile/VibeCodeMobile/server/test/server.test.js
+        run: node --test mobile/android/server/test/server.test.js
       - name: Verify source and run regressions
         shell: pwsh
         run: ./scripts/Test.ps1

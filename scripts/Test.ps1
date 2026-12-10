@@ -16,52 +16,52 @@ try {
     if ($BuildSlot) { $buildArguments = @("-p:OutputPath=bin-$BuildSlot/", "-p:BaseIntermediateOutputPath=obj-$BuildSlot/") }
     $builtProjects = [Collections.Generic.HashSet[string]]::new()
     function Invoke-Regression {
-        param([string] $ProjectName, [string[]] $ProjectArguments = @())
-        $project = Join-Path $repositoryRoot "tests\$ProjectName\$ProjectName.csproj"
-        if (-not $NoBuild -and $builtProjects.Add($ProjectName)) {
+        param([string] $ProjectPath, [string[]] $ProjectArguments = @())
+        $project = Join-Path $repositoryRoot "tests/$ProjectPath.csproj"
+        if (-not $NoBuild -and $builtProjects.Add($ProjectPath)) {
             & dotnet build $project -c Release --nologo @buildArguments
-            if ($LASTEXITCODE -ne 0) { throw "$ProjectName build failed." }
+            if ($LASTEXITCODE -ne 0) { throw "$ProjectPath build failed." }
         }
         $ErrorActionPreference = 'Continue'  # Windows PowerShell otherwise truncates native stderr on failure.
         & dotnet run --project $project -c Release --no-build @buildArguments -- @ProjectArguments
         $result = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
-        if ($result -ne 0) { throw "$ProjectName failed (exit $result)." }
+        if ($result -ne 0) { throw "$ProjectPath failed (exit $result)." }
     }
-    Invoke-Regression VibeCode.PublicTests
-    Invoke-Regression VibeCode.ChatModelPickerTests
-    Invoke-Regression VibeCode.CliInstallTests
-    Invoke-Regression VibeCode.UsageAccountingTests
-    Invoke-Regression VibeCode.BridgeUsageTests
-    Invoke-Regression VibeCode.McpHostTests @('--only=bridge', '--quick')
-    Invoke-Regression VibeCode.McpHostTests @('--only=fallback')
-    Invoke-Regression VibeCode.McpHostTests @('--only=shared')
-    Invoke-Regression VibeCode.McpHostTests @('--only=readers')
-    Invoke-Regression VibeCode.McpHostTests @('--only=ui')
-    Invoke-Regression VibeCode.AutoScrollTests
-    Invoke-Regression VibeCode.ThinkingRowTests
-    Invoke-Regression VibeCode.PhoneConnectivityTests
-    Invoke-Regression VibeCode.PhoneMirrorTests
-    Invoke-Regression VibeCode.PhoneSecurityTests
-    Invoke-Regression VibeCode.BridgeTerminalTests
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--agent-swarm-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--phone-team-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--cli-setup-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--removed-gemini-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--worker-controls-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--ultrafast-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--bridge-accounts-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--jarvis-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--jarvis-capabilities-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--jarvis-desktop-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--terminal-input-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--terminal-rendering-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--terminal-reuse-only')
-    Invoke-Regression VibeCode.BridgeTerminalTests @('--terminal-windows-only')
-    Invoke-Regression VibeCode.TelemetryTests
-    Invoke-Regression VibeCode.RewindTests
-    Invoke-Regression VibeCode.OrchestratorGroupTests @('--groups')
-    Invoke-Regression VibeCode.OrchestratorGroupTests @('--review-settings')
+    Invoke-Regression 'desktop/public-edition/PublicTests'
+    Invoke-Regression 'chat/model-picker/ChatModelPickerTests'
+    Invoke-Regression 'providers/cli-installation/CliInstallTests'
+    Invoke-Regression 'providers/usage/UsageAccountingTests'
+    Invoke-Regression 'agents/bridge-usage/BridgeUsageTests'
+    Invoke-Regression 'agents/mcp-host/McpHostTests' @('--only=bridge', '--quick')
+    Invoke-Regression 'agents/mcp-host/McpHostTests' @('--only=fallback')
+    Invoke-Regression 'agents/mcp-host/McpHostTests' @('--only=shared')
+    Invoke-Regression 'agents/mcp-host/McpHostTests' @('--only=readers')
+    Invoke-Regression 'agents/mcp-host/McpHostTests' @('--only=ui')
+    Invoke-Regression 'chat/scrolling/AutoScrollTests'
+    Invoke-Regression 'chat/thinking-rows/ThinkingRowTests'
+    Invoke-Regression 'phone/connectivity/PhoneConnectivityTests'
+    Invoke-Regression 'phone/mirroring/PhoneMirrorTests'
+    Invoke-Regression 'phone/security/PhoneSecurityTests'
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests'
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--agent-swarm-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--phone-team-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--cli-setup-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--removed-gemini-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--worker-controls-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--ultrafast-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--bridge-accounts-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--jarvis-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--jarvis-capabilities-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--jarvis-desktop-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--terminal-input-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--terminal-rendering-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--terminal-reuse-only')
+    Invoke-Regression 'agents/bridge-terminal/BridgeTerminalTests' @('--terminal-windows-only')
+    Invoke-Regression 'desktop/telemetry/TelemetryTests'
+    Invoke-Regression 'chat/rewind/RewindTests'
+    Invoke-Regression 'agents/orchestration/OrchestratorGroupTests' @('--groups')
+    Invoke-Regression 'agents/orchestration/OrchestratorGroupTests' @('--review-settings')
     & (Join-Path $repositoryRoot 'tests\Test-MobileTemplate.ps1')
     Write-Output 'All public regression checks passed. No live model calls were made.'
 }

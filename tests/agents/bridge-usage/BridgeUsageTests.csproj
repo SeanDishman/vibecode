@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**\*;obj-*\**\*;bin\**\*;bin-*\**\*</DefaultItemExcludes>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../src/desktop/Services/Bridge/Planning/BridgeSuggestionUsage.cs" Link="BridgeSuggestionUsage.cs" />
+    <Compile Include="../../../src/desktop/Services/Telemetry/UsagePricing.cs" Link="UsagePricing.cs" />
+    <ProjectReference Include="../../../src/desktop/Desktop.csproj" />
+  </ItemGroup>
+</Project>

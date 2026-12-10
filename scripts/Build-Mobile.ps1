@@ -1,7 +1,7 @@
 param([switch] $Offline)
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$mobileRoot = Join-Path $repositoryRoot 'mobile\VibeCodeMobile'
+$mobileRoot = Join-Path $repositoryRoot 'mobile\android'
 $properties = [IO.File]::ReadAllText((Join-Path $mobileRoot 'gradle\wrapper\gradle-wrapper.properties'))
 $match = [regex]::Match($properties, 'gradle-(\d+\.\d+(?:\.\d+)?)-bin\.zip')
 if (-not $match.Success) { throw 'Invalid Gradle distribution version.' }
@@ -29,7 +29,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Android build failed.' }
     $apk = Get-Item -LiteralPath 'app\build\outputs\apk\release\app-release-unsigned.apk'
     & (Join-Path $PSScriptRoot 'Assert-MobileTemplate.ps1') -Path $apk.FullName
-    Copy-Item -LiteralPath $apk.FullName -Destination (Join-Path $repositoryRoot 'VibeCode.Desktop\Assets\vibecode-mobile.apk')
+    Copy-Item -LiteralPath $apk.FullName -Destination (Join-Path $repositoryRoot 'src\desktop\Assets\vibecode-mobile.apk')
     Write-Output 'The mobile template is ready for the desktop build.'
 }
 finally { Pop-Location }

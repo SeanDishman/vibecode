@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**\*;obj-*\**\*;bin\**\*;bin-*\**\*</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/desktop/Desktop.csproj" />
+    <Compile Include="../../../src/desktop/Services/Phone/PhoneRequestProof.cs" Link="PhoneRequestProof.cs" />
+    <Compile Include="../../../src/desktop/Services/Phone/PhoneAesChannel.cs" Link="PhoneAesChannel.cs" />
+    <None Update="InteropProof.java" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

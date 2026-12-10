@@ -7,11 +7,11 @@ $ErrorActionPreference = 'Stop'
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 & (Join-Path $PSScriptRoot 'Test-PublicSource.ps1')
 if ($IncludeMobile) { & (Join-Path $PSScriptRoot 'Build-Mobile.ps1') }
-$mobileTemplate = Join-Path $repositoryRoot 'VibeCode.Desktop\Assets\vibecode-mobile.apk'
+$mobileTemplate = Join-Path $repositoryRoot 'src\desktop\Assets\vibecode-mobile.apk'
 if (Test-Path -LiteralPath $mobileTemplate) {
     & (Join-Path $PSScriptRoot 'Assert-MobileTemplate.ps1') -Path $mobileTemplate
 }
-$project = Join-Path $repositoryRoot 'VibeCode.Desktop\VibeCode.Desktop.csproj'
+$project = Join-Path $repositoryRoot 'src\desktop\Desktop.csproj'
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repositoryRoot 'artifacts\windows-x64' }
 $buildArguments = @()
 if ($BuildSlot) { $buildArguments = @("-p:OutputPath=bin-$BuildSlot/", "-p:BaseIntermediateOutputPath=obj-$BuildSlot/") }
