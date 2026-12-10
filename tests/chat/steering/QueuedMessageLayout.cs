@@ -84,7 +84,7 @@ internal static class QueuedMessageLayout
                 Save(host, Path.Combine(output, $"sent-message-{theme.ToLowerInvariant()}-{width}.png"), width == 240 ? 2 : 1);
 
                 var steer = actions.Single(b => b.Content is "Steer");
-                foreach (var state in new[] { Queued(codex: false), Queued(codex: true, extended: true), Queued(codex: true, head: false) })
+                foreach (var state in new[] { Queued(codex: false), Queued(codex: true, extended: true), Queued(codex: true, head: false), Queued(codex: true, pending: true) })
                 {
                     card.DataContext = state;
                     Layout(host);
@@ -99,12 +99,13 @@ internal static class QueuedMessageLayout
         Console.WriteLine($"PASS: {_checks} message layout checks; actions live under sent messages, with clean chat and Bridge composers in both themes");
     }
 
-    private static object Queued(bool codex, bool extended = false, bool head = true, bool active = true) => new
+    private static object Queued(bool codex, bool extended = false, bool head = true, bool active = true, bool pending = false) => new
     {
 
         // queues, such as Gemini, whose ACP adapter refuses a prompt while a turn runs.
         Owner = new { IsCodex = codex, SupportsSteer = codex, CanSteer = active, CanSendQueuedNow = true },
         IsQueueHead = head,
+        IsPending = pending,
         Extended = extended,
         HasText = true,
         IsGoalCommand = false,

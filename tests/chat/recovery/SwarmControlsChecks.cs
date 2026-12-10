@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using VibeCode;
@@ -65,8 +66,11 @@ internal static partial class Program
             && window.FindName("BridgeSwarmsToggle") is null);
         var picker = (ComboBox)window.FindName("AgentSwarmCountPicker");
         var original = picker.SelectedItem;
+        var toggle = (ToggleButton)window.FindName("AgentSwarmToggle");
+        var wasEnabled = toggle.IsChecked;
         try
         {
+            toggle.IsChecked = true;
             Check("team size picker offers the supported range", picker.Items.Cast<int>().SequenceEqual(
                 Enumerable.Range(AgentSwarmPolicy.MinimumCount, AgentSwarmPolicy.MaximumCount - AgentSwarmPolicy.MinimumCount + 1)));
             picker.SelectedItem = 4;
@@ -76,7 +80,7 @@ internal static partial class Program
             var panel = (FrameworkElement)window.FindName("PaneBridge");
             panel.Visibility = Visibility.Visible;
             window.UpdateLayout();
-            var group = ParentOf<SettingGroup>(picker)!;
+            var group = (FrameworkElement)window.FindName("AgentSwarmCountRow");
             group.BringIntoView();
             var rendering = Stopwatch.StartNew();
             Pump(() => rendering.Elapsed > TimeSpan.FromMilliseconds(300));
@@ -91,13 +95,10 @@ internal static partial class Program
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var output = File.Create(Path.Combine(Root, "swarm-limit-settings.png")); encoder.Save(output);
         }
-        finally { picker.SelectedItem = original; }
-    }
-
-    private static T? ParentOf<T>(DependencyObject value) where T : DependencyObject
-    {
-        for (var parent = VisualTreeHelper.GetParent(value); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-            if (parent is T result) return result;
-        return null;
+        finally
+        {
+            picker.SelectedItem = original;
+            toggle.IsChecked = wasEnabled;
+        }
     }
 }
