@@ -607,7 +607,7 @@ internal static partial class Program
         vm.SetBridgeReviewLevel(team[0], "none");
         vm.SetBridgeReviewLevel(team[1], "low");
         vm.SetBridgeReviewLevel(team[2], "high");
-        var source = XDocument.Load(Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop", "MainWindow.xaml"));
+        var source = XDocument.Load(Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop", "Windows", "Shell", "MainWindow.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var view = new BridgeSharedTerminal { DataContext = vm.SharedBridgeTerminal };
         Capture(view, 960, 480, "agent-panel-wide.png");

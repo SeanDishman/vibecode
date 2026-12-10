@@ -366,11 +366,11 @@
         </Style>
 
         <!-- DarkMenuItem / DarkContextMenu / DarkSeparator now live in Themes/Dark.xaml (and Cli.xaml): the
-             menus built in code - UI/TextEditMenu.cs, UI/TranscriptSelection.cs - look their style up through
+             menus built in code - UI/Controls/TextEditMenu.cs, UI/Chat/Transcript/TranscriptSelection.cs - look their style up through
              Application.Resources and cannot see a key declared inside this window. -->
 
         <!-- Right-click a message. "Copy" takes this one block; drag across two or more messages first and the
-             transcript's own range menu offers to copy all of them (UI/TranscriptSelection.cs). "Copy whole
+             transcript's own range menu offers to copy all of them (UI/Chat/Transcript/TranscriptSelection.cs). "Copy whole
              conversation" stays as the one-shot way to grab everything including the tool cards. -->
         <ContextMenu x:Key="BlockMenu" Style="{StaticResource DarkContextMenu}">
             <MenuItem Header="Copy" Click="OnCopyBlock"/>

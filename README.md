@@ -67,6 +67,20 @@ Choose a graph, board, lanes, or one of the animated scenes. The wall supports a
 
 With **Run in background** enabled, closing the window leaves work in the system tray. Choose **Quit** to exit the app.
 
+## Source layout
+
+| Looking for | Start here |
+| --- | --- |
+| Desktop startup and application resources | [VibeCode.Desktop](VibeCode.Desktop/) |
+| Main window, settings, and desktop dialogs | [Windows](VibeCode.Desktop/Windows/) |
+| Chat transcript, composer, and conversation state | [UI/Chat](VibeCode.Desktop/UI/Chat/) |
+| Chat switching, projects, and team coordination | [UI/Workspace](VibeCode.Desktop/UI/Workspace/) and [Services/Bridge](VibeCode.Desktop/Services/Bridge/) |
+| Usage dashboards and workflow views | [UI/Telemetry](VibeCode.Desktop/UI/Telemetry/) |
+| Provider sessions and application services | [Protocol](VibeCode.Desktop/Protocol/) and [Services](VibeCode.Desktop/Services/) |
+| Agent status and MCP tools | [VibeCode.AgentStatus.Mcp](VibeCode.AgentStatus.Mcp/) |
+| Android companion | [mobile](mobile/) |
+| Regression tests and build commands | [tests](tests/) and [scripts](scripts/) |
+
 ## Build it yourself
 
 You need Windows x64, Git, and the .NET 8 and .NET 10 SDKs. The desktop targets .NET 8; some test projects use .NET 10.

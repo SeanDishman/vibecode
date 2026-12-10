@@ -77,7 +77,7 @@ internal static partial class Program
                 CancellationToken.None);
             Check("current pane names are valid action targets", pane.Message.Contains("SecondBrainEnabled = False", StringComparison.OrdinalIgnoreCase)
                 && SettingsNavigation.NormalizeCategory("Bridge & agents") == "Bridge");
-            var source = XDocument.Load(Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop", "SettingsWindow.xaml"));
+            var source = XDocument.Load(Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop", "Windows", "Settings", "SettingsWindow.xaml"));
             var elements = source.Descendants().ToArray();
             XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
             Check("every advertised route targets an existing settings rail and section", SettingsNavigation.Destinations.All(destination =>

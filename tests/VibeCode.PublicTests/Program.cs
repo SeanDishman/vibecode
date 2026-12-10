@@ -14,7 +14,7 @@ internal static class Program
     private static int Main()
     {
         var source = Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop");
-        if (!File.Exists(Path.Combine(source, "MainWindow.xaml")))
+        if (!File.Exists(Path.Combine(source, "Windows", "Shell", "MainWindow.xaml")))
         {
             Console.Error.WriteLine("Run these tests from the repository root.");
             return 1;

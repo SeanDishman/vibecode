@@ -43,11 +43,11 @@
     <PackageReference Include="MdXaml" Version="1.27.0" />
     <PackageReference Include="QRCoder" Version="1.8.1" />
     <!-- Already arrives with MdXaml, which renders every fenced code block as an AvalonEdit editor. Named here
-         because UI/MarkdownView.cs matches on that type by name to swap those editors back into plain text. -->
+         because UI/Chat/Transcript/MarkdownView.cs matches on that type by name to swap those editors back into plain text. -->
     <PackageReference Include="AvalonEdit" Version="6.3.0.90"/>
     <!-- Drives the user's real Chrome over CDP for the agent browser. WebView2 cannot be the agent's browser:
          it rejects Browser.setDownloadBehavior, blanks screenshots when hidden, and reads as an automated
-         surface to ordinary bot checks. See Services/ChromeAgentBrowser.cs. -->
+         surface to ordinary bot checks. See Services/Browser/ChromeAgentBrowser.cs. -->
     <PackageReference Include="PuppeteerSharp" Version="25.3.4"/>
     <PackageReference Include="WpfAnimatedGif" Version="2.0.2"/>
     <!-- offline speech-to-text (mic dictation): Whisper.net (whisper.cpp) + NAudio capture. All MIT. -->
@@ -59,7 +59,7 @@
     <PackageReference Include="NAudio" Version="2.2.1" />
     <!-- Windows' own speech recognizer (SAPI), dictation's fallback when local Whisper is too slow. The engine ships
          with Windows, so there is no model to download and nothing to run on the GPU. MIT. See
-         Services/WindowsSpeechFallback.cs. -->
+         Services/Speech/WindowsSpeechFallback.cs. -->
     <PackageReference Include="System.Speech" Version="8.0.0" />
     <!-- Local natural British stock voice; engine MIT, Kokoro model/voices Apache-2.0. -->
     <PackageReference Include="KokoroSharp.CPU" Version="0.8.4"/>

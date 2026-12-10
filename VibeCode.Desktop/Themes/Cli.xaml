@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib" xmlns:ui="clr-namespace:VibeCode.UI">
 
     <ResourceDictionary.MergedDictionaries>
-        <ResourceDictionary Source="../UI/SpeedModeStyles.xaml"/>
+        <ResourceDictionary Source="SpeedModeStyles.xaml"/>
     </ResourceDictionary.MergedDictionaries>
     <CornerRadius x:Key="SpeedModeCornerRadius">0</CornerRadius>
 
@@ -879,8 +879,8 @@
     </Style>
 
     <!-- ============ right-click menus ============
-         Theme-scoped for the same reason as in Dark.xaml: the menus built in code (UI/TextEditMenu.cs,
-         UI/TranscriptSelection.cs) resolve their style through Application.Resources, and CLI mode replaces
+         Theme-scoped for the same reason as in Dark.xaml: the menus built in code (UI/Controls/TextEditMenu.cs,
+         UI/Chat/Transcript/TranscriptSelection.cs) resolve their style through Application.Resources, and CLI mode replaces
          the whole merged dictionary with this file - so the keys have to exist in both themes. -->
     <Style x:Key="DarkMenuItem" TargetType="MenuItem">
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -964,7 +964,7 @@
         </Setter>
     </Style>
 
-    <!-- Fill drawn behind messages picked out by a cross-message drag (UI/TranscriptSelection.cs). CLI mode's
+    <!-- Fill drawn behind messages picked out by a cross-message drag (UI/Chat/Transcript/TranscriptSelection.cs). CLI mode's
          accent is the terminal green, so the range highlight follows it. -->
     <SolidColorBrush x:Key="TranscriptSelectionFill" Color="#4C2EE66B"/>
 

@@ -17,7 +17,7 @@ internal static class QueuedMessageLayout
 
     public static void Run()
     {
-        var document = XDocument.Load(Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop", "MainWindow.xaml"));
+        var document = XDocument.Load(Path.Combine(Environment.CurrentDirectory, "VibeCode.Desktop", "Windows", "Shell", "MainWindow.xaml"));
         var input = document.Descendants(Wpf + "TextBox").Single(e => (string?)e.Attribute(X + "Name") == "InputBox");
         var paneInput = document.Descendants(Wpf + "TextBox").Single(e => (string?)e.Attribute(X + "Name") == "PaneInput");
         var queuedTemplate = document.Descendants(Wpf + "DataTemplate")

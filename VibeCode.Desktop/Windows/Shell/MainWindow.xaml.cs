@@ -2180,7 +2180,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Clipboard text for one transcript item. Shared with the themed right-click menu
-    /// (UI/TextEditMenu.cs) and the cross-message range copy (UI/TranscriptSelection.cs) so every route to
+    /// (UI/Controls/TextEditMenu.cs) and the cross-message range copy (UI/Chat/Transcript/TranscriptSelection.cs) so every route to
     /// "copy this message" produces the same thing.</summary>
     internal static string BlockText(ItemVm item) => item switch
     {

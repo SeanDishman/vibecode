@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib" xmlns:ui="clr-namespace:VibeCode.UI">
 
     <ResourceDictionary.MergedDictionaries>
-        <ResourceDictionary Source="../UI/SpeedModeStyles.xaml"/>
+        <ResourceDictionary Source="SpeedModeStyles.xaml"/>
     </ResourceDictionary.MergedDictionaries>
     <CornerRadius x:Key="SpeedModeCornerRadius">6</CornerRadius>
 
@@ -894,8 +894,8 @@
 
     <!-- ============ right-click menus ============
          These live in the THEME dictionary rather than MainWindow's, because the menus we build in code -
-         the editing menu every TextBox is handed by UI/TextEditMenu.cs, and the transcript range menu in
-         UI/TranscriptSelection.cs - resolve their style through Application.Resources and cannot see a key
+         the editing menu every TextBox is handed by UI/Controls/TextEditMenu.cs, and the transcript range menu in
+         UI/Chat/Transcript/TranscriptSelection.cs - resolve their style through Application.Resources and cannot see a key
          declared inside a window. WPF's stock editing menu is a white Win32 popup, i.e. white text on white:
          Cut/Copy/Paste were invisible on every surface in this app. That is what these replace. -->
     <Style x:Key="DarkMenuItem" TargetType="MenuItem">
@@ -980,7 +980,7 @@
         </Setter>
     </Style>
 
-    <!-- Fill drawn behind messages picked out by a cross-message drag (UI/TranscriptSelection.cs). Same hue as
+    <!-- Fill drawn behind messages picked out by a cross-message drag (UI/Chat/Transcript/TranscriptSelection.cs). Same hue as
          the SelectionBrush a single message uses, so a selection that spills into the next message still reads
          as one selection rather than two different mechanisms. -->
     <SolidColorBrush x:Key="TranscriptSelectionFill" Color="#4C4C8DF5"/>

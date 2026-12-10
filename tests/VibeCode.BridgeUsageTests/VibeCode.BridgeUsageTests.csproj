@@ -8,8 +8,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../VibeCode.Desktop/Services/BridgeSuggestionUsage.cs" Link="BridgeSuggestionUsage.cs" />
-    <Compile Include="../../VibeCode.Desktop/Services/UsagePricing.cs" Link="UsagePricing.cs" />
+    <Compile Include="../../VibeCode.Desktop/Services/Bridge/Planning/BridgeSuggestionUsage.cs" Link="BridgeSuggestionUsage.cs" />
+    <Compile Include="../../VibeCode.Desktop/Services/Telemetry/UsagePricing.cs" Link="UsagePricing.cs" />
     <ProjectReference Include="../../VibeCode.Desktop/VibeCode.Desktop.csproj" />
   </ItemGroup>
 </Project>

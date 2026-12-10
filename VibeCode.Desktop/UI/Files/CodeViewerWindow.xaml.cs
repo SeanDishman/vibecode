@@ -206,7 +206,7 @@ public partial class CodeViewerWindow : Window
     private static readonly SolidColorBrush DelBg = Brush("#22E86A78");   // soft red wash (theme RedSoft)
 
     /// <summary>The token palette. Internal, not private: markdown code blocks in the transcript colour
-    /// themselves from the same map (UI/MarkdownView.cs) so a fence and this viewer read identically.</summary>
+    /// themselves from the same map (UI/Chat/Transcript/MarkdownView.cs) so a fence and this viewer read identically.</summary>
     internal static SolidColorBrush BrushFor(TokKind k) => k switch
     {
         TokKind.Keyword => Brush("#569CD6"),

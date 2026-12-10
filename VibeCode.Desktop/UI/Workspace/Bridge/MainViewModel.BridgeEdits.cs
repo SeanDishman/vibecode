@@ -159,7 +159,7 @@ public sealed partial class MainViewModel
         return value.Length == 0 || value == "." ? null : value;
     }
 
-    /// <summary>The exact path, a folder that contains it, or a trailing part of it ("Items.cs", "UI/Items.cs", "UI").</summary>
+    /// <summary>The exact path, a folder that contains it, or a trailing part of it ("Items.cs", "UI/Chat/Transcript/TranscriptItems.cs", "UI").</summary>
     private static bool EditPathMatches(string file, string query) =>
         string.Equals(file, query, StringComparison.OrdinalIgnoreCase)
         || file.StartsWith(query + "/", StringComparison.OrdinalIgnoreCase)
